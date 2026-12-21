@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+onlyBuiltDependencies:
+  - "@temporalio/core-bridge"
+  - esbuild
+  - "@swc/core"

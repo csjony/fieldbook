@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r lint
+      - run: pnpm -r typecheck
+
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: fieldbook
+          POSTGRES_PASSWORD: fieldbook
+          POSTGRES_DB: fieldbook
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U fieldbook" --health-interval 3s --health-retries 20
+      elasticsearch:
+        image: elasticsearch:9.2.2
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: "false"
+          ES_JAVA_OPTS: -Xms512m -Xmx512m
+          cluster.routing.allocation.disk.threshold_enabled: "false"
+        ports: ["9200:9200"]
+        options: --health-cmd "curl -fs localhost:9200/_cluster/health" --health-interval 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Database, GraphQL, search and workflow tests
+        run: pnpm --filter @fieldbook/api test
+      - run: pnpm --filter @fieldbook/api build
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fieldbook/web test
+      - run: pnpm --filter @fieldbook/web build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f apps/api/Dockerfile -t fieldbook-api:ci .
+      - run: docker build -f apps/web/Dockerfile -t fieldbook-web:ci .
+      - run: docker compose config -q
