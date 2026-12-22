@@ -29,7 +29,7 @@ function signOut() {
 <template>
   <div v-if="demo" class="demo-banner">
     Live demo: the real Fieldbook GraphQL API and PostgreSQL schema (with row-level security) running in your browser on PGlite.
-    Changes stay on this device. <a href="https://github.com/csjony/fieldbook">Source on GitHub</a>
+    Your changes stay in this tab; reloading starts fresh. <a href="https://github.com/csjony/fieldbook">Source on GitHub</a>
   </div>
   <nav v-if="$route.path !== '/sign-in'" class="topbar">
     <span class="logo"><span class="mark">F</span> Fieldbook</span>
