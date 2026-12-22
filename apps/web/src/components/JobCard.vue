@@ -39,13 +39,18 @@ function onAssign(e: Event) {
 </template>
 
 <style scoped>
-.card { border: 1px solid #d0d5dd; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: #fff; }
-.card header { display: flex; justify-content: space-between; gap: 8px; }
-.card.done { opacity: 0.6; }
-.card.cancelled { opacity: 0.45; text-decoration: line-through; }
-.card.overdue { border-color: #d92d20; }
-.status { font-size: 12px; text-transform: capitalize; color: #475467; }
-.when, .where { margin: 4px 0; font-size: 14px; color: #344054; }
-.flag { color: #b42318; font-size: 13px; margin: 4px 0; }
-footer { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.card { border: 1px solid var(--line, #e3e7ef); border-left: 4px solid #2f6fe4; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: #fff; box-shadow: 0 1px 2px rgb(16 24 40 / 5%); }
+.card header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.card.en_route { border-left-color: #7a5af8; }
+.card.in_progress { border-left-color: #f79009; }
+.card.done { border-left-color: #12805c; opacity: 0.7; }
+.card.cancelled { border-left-color: #98a2b3; opacity: 0.5; text-decoration: line-through; }
+.card.overdue { border-color: #fda29b; border-left-color: #d92d20; background: #fffbfa; }
+.status { font-size: 11.5px; text-transform: capitalize; color: #475467; background: #f2f4f7; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.when { margin: 6px 0 2px; font-size: 14px; font-weight: 600; color: #101828; }
+.where { margin: 2px 0; font-size: 13.5px; color: #475467; }
+.flag { color: #b42318; font-size: 13px; margin: 6px 0 2px; font-weight: 500; }
+footer { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+footer select { flex: 1; min-width: 120px; font-size: 13px; padding: 5px 8px; }
+footer button { font-size: 13px; padding: 5px 10px; }
 </style>

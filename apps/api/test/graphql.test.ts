@@ -72,9 +72,10 @@ describe('GraphQL API', () => {
   });
 
   it('keeps tenants apart', async () => {
-    const r = await gql(globex.token, `{ jobs(from: "2026-12-01T00:00:00Z", to: "2026-12-31T00:00:00Z") { id } technicians { name } }`);
+    const r = await gql(globex.token, `{ jobs(from: "2026-12-01T00:00:00Z", to: "2026-12-31T00:00:00Z") { id } technicians { name } customers { name } }`);
     expect(r.data!.jobs).toEqual([]);
     expect(r.data!.technicians).toHaveLength(2);
+    expect(r.data!.customers).toEqual([{ name: 'Greenway Bakery' }]);
     const foreign = await gql(globex.token, CREATE, {
       input: { customerId: acme.customer.id, title: 'Steal', start: '2026-12-12T09:00:00Z', durationMinutes: 60 },
     });

@@ -1,6 +1,27 @@
 import { defineStore } from 'pinia';
 import { ApiError, gql, JOB_FIELDS, type Job, type JobStatus, type Technician } from '../api';
 
+export interface NewJob {
+  customerId: string;
+  technicianId: string | null;
+  title: string;
+  notes: string;
+  start: string;
+  durationMinutes: number;
+}
+
+/** The YYYY-MM-DD day of a date in the browser's time zone. */
+export function localDay(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Moves a YYYY-MM-DD day by n days. */
+export function shiftDay(day: string, n: number): string {
+  const d = new Date(`${day}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return localDay(d);
+}
+
 /** Columns for the day board: one per technician, plus "Unassigned". */
 export function groupByTechnician(jobs: Job[], technicians: Technician[]): { technician: Technician | null; jobs: Job[] }[] {
   const columns = [{ technician: null as Technician | null, jobs: [] as Job[] }, ...technicians.map((t) => ({ technician: t, jobs: [] as Job[] }))];
@@ -23,7 +44,7 @@ export const NEXT_STATUS: Partial<Record<JobStatus, { to: JobStatus; label: stri
 
 export const useSchedule = defineStore('schedule', {
   state: () => ({
-    day: new Date().toISOString().slice(0, 10),
+    day: localDay(),
     jobs: [] as Job[],
     technicians: [] as Technician[],
     loading: false,
@@ -66,6 +87,19 @@ export const useSchedule = defineStore('schedule', {
       } catch (e) {
         this.error = e instanceof ApiError ? e.message : 'Could not update the job';
         if (e instanceof ApiError && e.code === 'CONFLICT') await this.load();
+      }
+    },
+    /** Books a job; returns an error message instead of throwing, for the form. */
+    async create(input: NewJob): Promise<string | null> {
+      try {
+        const data = await gql<{ createJob: Job }>(
+          `mutation($input: CreateJobInput!) { createJob(input: $input) { ${JOB_FIELDS} } }`,
+          { input },
+        );
+        if (localDay(new Date(data.createJob.scheduledStart)) === this.day) this.replace(data.createJob);
+        return null;
+      } catch (e) {
+        return e instanceof ApiError ? e.message : 'Could not book the job';
       }
     },
     async assign(job: Job, technicianId: string | null) {

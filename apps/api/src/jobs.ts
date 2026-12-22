@@ -106,6 +106,10 @@ export async function createCustomer(tx: Tx, tenantId: string, input: unknown): 
   return rows[0]!;
 }
 
+export async function listCustomers(tx: Tx): Promise<Customer[]> {
+  return (await tx.query<Customer>('SELECT id, name, address FROM customers ORDER BY name')).rows;
+}
+
 export async function getCustomers(tx: Tx, ids: readonly string[]): Promise<Map<string, Customer>> {
   const { rows } = await tx.query<Customer>('SELECT id, name, address FROM customers WHERE id = ANY($1::uuid[])', [ids]);
   return new Map(rows.map((r) => [r.id, r]));

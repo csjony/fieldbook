@@ -40,6 +40,7 @@ export const typeDefs = /* GraphQL */ `
   type Query {
     me: Tenant!
     technicians: [Technician!]!
+    customers: [Customer!]!
     "Jobs that overlap [from, to), oldest first. At most 62 days."
     jobs(from: DateTime!, to: DateTime!, technicianId: ID, status: [JobStatus!]): [Job!]!
     job(id: ID!): Job
@@ -104,6 +105,7 @@ export function buildSchema() {
       Query: {
         me: (_: unknown, __: unknown, ctx: Context) => tenantOf(ctx),
         technicians: (_: unknown, __: unknown, ctx: Context) => run(ctx, (tx) => jobs.listTechnicians(tx)),
+        customers: (_: unknown, __: unknown, ctx: Context) => run(ctx, (tx) => jobs.listCustomers(tx)),
         jobs: (_: unknown, a: { from: string; to: string; technicianId?: string; status?: jobs.JobStatus[] }, ctx: Context) =>
           run(ctx, (tx) => jobs.listJobs(tx, { from: toDate(a.from, 'from'), to: toDate(a.to, 'to'), technicianId: a.technicianId, status: a.status })),
         job: (_: unknown, a: { id: string }, ctx: Context) => run(ctx, (tx) => jobs.getJob(tx, a.id)),

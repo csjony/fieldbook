@@ -8,6 +8,16 @@ Fieldbook is a multi-tenant scheduling app for companies that send technicians t
 
 [![CI](https://github.com/csjony/fieldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/csjony/fieldbook/actions/workflows/ci.yml)
 
+## Live demo
+
+**[Open the Fieldbook demo](https://csjony.github.io/fieldbook/)** and press *Sign in as the demo dispatcher*. Nothing to install and no account: the page runs the real GraphQL schema and resolvers from `apps/api` against PostgreSQL compiled to WebAssembly ([PGlite](https://pglite.dev)), with the same migration, row-level security policies and double-booking constraint. Try booking Ana Ortiz at 13:30 to see the constraint refuse it, or search for a misspelt "radaitor". Reloading starts fresh.
+
+| Day board | Double booking refused by Postgres |
+|---|---|
+| [![Day board](https://csjony.github.io/fieldbook/shots/board.png)](https://csjony.github.io/fieldbook/) | [![Double booking](https://csjony.github.io/fieldbook/shots/double-booking.png)](https://csjony.github.io/fieldbook/) |
+
+In the browser build, Temporal and Elasticsearch are swapped for small stand-ins (reminders and overdue flags are seeded; search uses Postgres with typo tolerance). The full stack runs with `docker compose up`, below.
+
 ## Stack
 
 | Part | Technology |
@@ -87,7 +97,8 @@ The workflow tests use Temporal's time-skipping test server, so "remind a day ah
 apps/api/migrations   schema, RLS policies, exclusion constraint, outbox trigger
 apps/api/src          GraphQL schema, job rules, search, outbox, Temporal workflow and activities
 apps/api/test         tests against real Postgres and Elasticsearch, workflow tests
-apps/web/src          Vue 3 app: day board, job cards, search, sign-in
+apps/web/src          Vue 3 app: day board, job cards, new-job form, search, sign-in
+apps/demo             browser build: the API on PGlite behind a fetch hook, demo data, Playwright screenshots
 ```
 
 ## License
