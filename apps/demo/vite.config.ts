@@ -21,6 +21,11 @@ function browserApi(): Plugin {
 
 export default defineConfig({
   base: process.env.DEMO_BASE ?? '/',
+  // The demo build turns on the banner and the one-click sign-in (see src/seed.ts for the token).
+  define: {
+    'import.meta.env.VITE_DEMO': JSON.stringify('1'),
+    'import.meta.env.VITE_DEMO_TOKEN': JSON.stringify('fb_demo_northwind_dispatcher_2026'),
+  },
   plugins: [browserApi(), vue()],
   optimizeDeps: { exclude: ['@electric-sql/pglite'] },
   build: { target: 'es2022' },
