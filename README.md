@@ -1,12 +1,47 @@
+<div align="center">
+
 # Fieldbook
 
 **Job scheduling for field service teams: book visits, dispatch technicians and never double-book anyone.**
 
-Fieldbook is a multi-tenant scheduling app for companies that send technicians to customers (heating, plumbing, electrical, cleaning). Dispatchers see the day as a timeline with a lane per technician, open any job to assign it to someone who is actually free, move it, add notes and read its full history, and look back at each customer's visits and each technician's week. Customers get a reminder a day before the visit, and jobs that run long are flagged automatically.
+<p><a href="https://csjony.github.io/fieldbook/"><img alt="Try it" src="https://img.shields.io/badge/Try%20it-in%20your%20browser-1e293b?style=for-the-badge"></a></p>
 
-> Portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering.
+<p><a href="https://github.com/csjony/fieldbook/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/fieldbook/actions/workflows/ci.yml/badge.svg"></a>
+<a href="https://github.com/csjony/fieldbook/actions/workflows/pages.yml"><img alt="Demo site build" src="https://github.com/csjony/fieldbook/actions/workflows/pages.yml/badge.svg"></a><br>
+<img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white">
+<img alt="Vue 3" src="https://img.shields.io/badge/Vue%203-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white">
+<img alt="GraphQL" src="https://img.shields.io/badge/GraphQL-E10098?style=flat-square&logo=graphql&logoColor=white">
+<img alt="PostgreSQL RLS" src="https://img.shields.io/badge/PostgreSQL%20RLS-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+<img alt="Temporal" src="https://img.shields.io/badge/Temporal-000000?style=flat-square">
+<img alt="Elasticsearch" src="https://img.shields.io/badge/Elasticsearch-005571?style=flat-square&logo=elasticsearch&logoColor=white">
+<img alt="license MIT" src="https://img.shields.io/badge/license%20MIT-64748b?style=flat-square"></p>
 
-[![CI](https://github.com/csjony/fieldbook/actions/workflows/ci.yml/badge.svg)](https://github.com/csjony/fieldbook/actions/workflows/ci.yml)
+</div>
+
+> Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it.
+
+![Fieldbook walkthrough: the day board, a job, a new job, a double booking refused, customers and reports](docs/walkthrough.gif)
+
+The demo needs no install or account: the page runs the real GraphQL schema and resolvers on PGlite (PostgreSQL in WebAssembly) in your browser. Press *Sign in as the demo dispatcher*.
+
+## For reviewers
+
+**What it shows, in 30 seconds**
+
+- Multi-tenancy enforced by PostgreSQL row-level security, so one company can never read another's jobs, whatever the query.
+- An exclusion constraint that makes a technician's double booking impossible.
+- Durable workflows in Temporal for reminders and overdue jobs, and an outbox that feeds Elasticsearch search.
+- A typed GraphQL API with Zod validation, and tests against a real database.
+
+**Code worth reading**
+
+| File | Why |
+| --- | --- |
+| [`apps/api/migrations/001_schema.sql`](apps/api/migrations/001_schema.sql#L60) | The no-double-booking constraint and row-level security |
+| [`apps/api/src/jobs.ts`](apps/api/src/jobs.ts) | Job rules: status transitions, assignment and validation |
+| [`apps/api/src/temporal/workflows.ts`](apps/api/src/temporal/workflows.ts) | The job lifecycle as a Temporal workflow |
+| [`apps/api/src/outbox.ts`](apps/api/src/outbox.ts) | The outbox that keeps search in step |
+| [`apps/api/test/jobs.db.test.ts`](apps/api/test/jobs.db.test.ts) | Tests against PostgreSQL |
 
 ## Live demo
 
