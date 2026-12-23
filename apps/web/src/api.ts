@@ -85,7 +85,7 @@ export const JOB_FIELDS = `id title notes status scheduledStart scheduledEnd dur
 export const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 /** "09:30" in the browser's time zone. */
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** "1 h 30 min", "45 min". */
 export function duration(minutes: number): string {

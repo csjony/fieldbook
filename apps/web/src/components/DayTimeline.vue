@@ -89,7 +89,8 @@ const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
 .now { position: absolute; top: 0; bottom: 0; width: 2px; background: #f04438; z-index: 1; }
 .now::before { content: ''; position: absolute; top: -3px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: #f04438; }
 .block { position: absolute; height: 54px; padding: 6px 9px; text-align: left; border: 1px solid #c7d7fe; border-left: 4px solid var(--brand); background: #eef4ff;
-  border-radius: 9px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; z-index: 1; transition: box-shadow .15s, transform .05s; }
+  border-radius: 9px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; z-index: 1; transition: box-shadow .15s, transform .05s;
+  container-type: inline-size; }
 .block:hover { box-shadow: 0 4px 14px rgb(16 24 40 / 14%); z-index: 3; }
 .block.selected { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
 .block.en_route { background: #f4f3ff; border-color: #d9d6fe; border-left-color: #7a5af8; }
@@ -99,5 +100,10 @@ const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
 .block.overdue { background: #fef3f2; border-color: #fda29b; border-left-color: #d92d20; }
 .b-title { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
 .b-meta { font-size: 11.5px; color: #475467; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Short jobs: the title gets both lines, the rest is in the tooltip. */
+@container (max-width: 120px) {
+  .b-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+  .b-meta { display: none; }
+}
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d92d20; }
 </style>

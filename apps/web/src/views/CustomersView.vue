@@ -40,8 +40,10 @@ watch(
 );
 
 const date = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
-const upcoming = computed(() => detail.value?.jobs.filter((j) => new Date(j.scheduledStart) >= new Date() && j.status !== 'cancelled') ?? []);
-const past = computed(() => detail.value?.jobs.filter((j) => !upcoming.value.includes(j)) ?? []);
+const upcoming = computed(() =>
+  (detail.value?.jobs.filter((j) => new Date(j.scheduledStart) >= new Date() && j.status !== 'cancelled') ?? []).slice().reverse(),
+);
+const past = computed(() => detail.value?.jobs.filter((j) => !upcoming.value.some((u) => u.id === j.id)) ?? []);
 const openJob = (j: Job) => router.push({ path: '/', query: { day: localDay(new Date(j.scheduledStart)), job: j.id } });
 </script>
 

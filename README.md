@@ -47,7 +47,7 @@ flowchart LR
 
 ## What a dispatcher can do
 
-- **Day board**: a timeline from 07:00 to 19:00 (wider when a job falls outside), one lane per technician with booked hours, an Unassigned lane, status colours, urgent and overdue marks, and a line at the current time.
+- **Day board**: a timeline from 08:00 to 18:00 (wider when a job falls outside), one lane per technician with booked hours, an Unassigned lane, status colours, urgent and overdue marks, and a line at the current time.
 - **Job drawer**: the job's details and next steps (on the way, start, finish, cancel); **who can take it**, with every technician free or busy at that time and the job in the way; move it; edit it; mark it urgent; add notes; and its full history.
 - **Booking**: a new job shows who is free at the chosen time, so a busy technician can't be picked.
 - **Customers**: every customer with their number of jobs and last visit; each customer's upcoming jobs and history, a click away from the board.

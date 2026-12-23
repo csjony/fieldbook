@@ -26,6 +26,18 @@ const CUSTOMERS = [
   ['Mr. Fischer', '18 Cardigan Road, Burley'],
   ['Kirkgate Market Traders', 'Kirkgate, Leeds'],
   ['Mrs. Novak', '41 Otley Road, Far Headingley'],
+  ['Chapel Allerton Library', 'Harrogate Road, Chapel Allerton'],
+  ['Mr. Adeyemi', '8 Beech Grove, Meanwood'],
+  ['The Corn Exchange Florist', 'Call Lane, Leeds'],
+  ['Mrs. Hartley', '22 Station Road, Horsforth'],
+  ['Roundhay Veterinary Clinic', 'Street Lane, Roundhay'],
+  ['Mr. and Mrs. Lindqvist', '5 Park Avenue, Roundhay'],
+  ['Hyde Park Bike Co-op', 'Brudenell Road, Hyde Park'],
+  ['Mrs. Okafor', '63 Kirkstall Lane, Kirkstall'],
+  ['Wharf Street Studios', '30 Wharf Street, Leeds'],
+  ['Mr. Brennan', '14 Moor Road, Headingley'],
+  ['Pudsey Community Centre', 'Market Place, Pudsey'],
+  ['Mrs. Sato', '2 Cliff Road, Woodhouse'],
 ] as const;
 
 // [customer, technician (-1 = unassigned), start hour, minutes, title, notes, status, overdue, urgent]
@@ -104,7 +116,7 @@ export async function seed(db: Db): Promise<void> {
         for (let k = 0; k < count; k++) {
           const [title, minutes] = ROUTINE[(n + t * 3 + k) % ROUTINE.length]!;
           const status = day < 0 ? (n % 13 === 5 ? 'cancelled' : 'done') : 'scheduled';
-          plans.push([day, [(n * 5 + t) % CUSTOMERS.length, t, hour, minutes, title, '', status, false, n % 11 === 3]]);
+          plans.push([day, [(n * 7 + t * 3 + 2) % CUSTOMERS.length, t, hour, minutes, title, '', status, false, n % 11 === 3]]);
           hour += minutes / 60 + 0.5 + (k % 2) * 0.5;
           n++;
         }

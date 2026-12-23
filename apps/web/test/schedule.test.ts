@@ -38,8 +38,8 @@ describe('the day board layout', () => {
   const span = (id: string, from: [number, number], to: [number, number]) =>
     job(id, at(...from), null, { scheduledEnd: at(...to) });
 
-  it('shows 07:00 to 19:00, widened for jobs outside those hours', () => {
-    expect(visibleHours([span('a', [9, 0], [10, 0])], '2026-12-10')).toEqual({ from: 7, to: 19 });
+  it('shows 08:00 to 18:00, widened for jobs outside those hours', () => {
+    expect(visibleHours([span('a', [9, 0], [10, 0])], '2026-12-10')).toEqual({ from: 8, to: 18 });
     expect(visibleHours([span('a', [6, 30], [8, 0]), span('b', [19, 0], [20, 15])], '2026-12-10')).toEqual({ from: 6, to: 21 });
   });
 

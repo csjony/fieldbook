@@ -43,10 +43,10 @@ export interface Placed {
   row: number;
 }
 
-/** Hours shown on the board: 7:00 to 19:00, widened to fit any job outside them. */
+/** Hours shown on the board: 8:00 to 18:00, widened to fit any job outside them. */
 export function visibleHours(jobs: Job[], day: string): { from: number; to: number } {
-  let from = 7;
-  let to = 19;
+  let from = 8;
+  let to = 18;
   const midnight = new Date(`${day}T00:00:00`).getTime();
   for (const j of jobs) {
     const s = (new Date(j.scheduledStart).getTime() - midnight) / 3600_000;
