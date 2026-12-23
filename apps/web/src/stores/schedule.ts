@@ -155,8 +155,10 @@ export const useSchedule = defineStore('schedule', {
         return null;
       } catch (e) {
         const text = message(e, fallback);
-        this.error = text;
+        // A conflict (an edit from elsewhere, or a double booking) reloads the
+        // board first, so the message stays on screen over the fresh data.
         if ((e as { code?: string }).code === 'CONFLICT') await this.load();
+        this.error = text;
         return text;
       }
     },

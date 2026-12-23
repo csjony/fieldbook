@@ -11,6 +11,11 @@ export async function freshDb(): Promise<{ db: Db; drop: () => Promise<void> }> 
   const name = `fb_test_${randomBytes(4).toString('hex')}`;
   const admin = new pg.Client({ connectionString: ADMIN_URL });
   await admin.connect();
+  // Roles belong to the whole server, and test files migrate in parallel, so
+  // make the app role once here; the migration then finds it.
+  await admin.query('CREATE ROLE fieldbook_app NOLOGIN').catch((e: { code?: string }) => {
+    if (e.code !== '42710' && e.code !== '23505') throw e;
+  });
   await admin.query(`CREATE DATABASE ${name}`);
   await admin.end();
   const url = new URL(ADMIN_URL);
