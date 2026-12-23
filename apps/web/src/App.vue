@@ -34,6 +34,8 @@ function signOut() {
   <nav v-if="$route.path !== '/sign-in'" class="topbar">
     <span class="logo"><span class="mark">F</span> Fieldbook</span>
     <RouterLink to="/">Schedule</RouterLink>
+    <RouterLink to="/customers" :class="{ 'router-link-exact-active': $route.path.startsWith('/customers') }">Customers</RouterLink>
+    <RouterLink to="/reports">Reports</RouterLink>
     <RouterLink to="/search">Search</RouterLink>
     <span class="spacer" />
     <span v-if="company" class="company">{{ company }}</span>
@@ -59,13 +61,14 @@ input, select, textarea { border: 1px solid var(--line); border-radius: 8px; pad
 input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .demo-banner { background: #101828; color: #d0d5dd; font-size: 13px; padding: 8px 20px; }
 .demo-banner a { color: #8bb4ff; }
-.topbar { display: flex; gap: 18px; align-items: center; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.topbar { display: flex; gap: 20px; align-items: center; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 15; }
 .topbar a { color: var(--muted); text-decoration: none; font-weight: 500; padding: 6px 2px; border-bottom: 2px solid transparent; }
 .topbar a.router-link-exact-active { color: var(--text); border-color: var(--brand); }
 .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; margin-right: 8px; }
 .mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--brand); color: #fff; font-size: 15px; }
 .spacer { flex: 1; }
-.company { color: var(--muted); font-size: 14px; }
-main { padding: 20px; max-width: 1400px; margin: 0 auto; }
+.company { color: var(--muted); font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.company::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #12b76a; }
+main { padding: 22px 24px; max-width: 1480px; margin: 0 auto; }
 .error { color: var(--err); }
 </style>

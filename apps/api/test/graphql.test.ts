@@ -106,4 +106,39 @@ describe('GraphQL API', () => {
     const s = await gql(acme.token, `{ searchJobs(text: "boiler") { id } }`);
     expect(s.errors?.[0]?.extensions?.code).toBe('SERVICE_UNAVAILABLE');
   });
+
+  it('serves history, notes, availability, customers and the report', async () => {
+    const created = await gql(acme.token, CREATE, {
+      input: { customerId: acme.customer.id, technicianId: acme.techB.id, title: 'Radiator bleed', start: '2026-12-14T09:00:00Z', durationMinutes: 60, priority: 'urgent' },
+    });
+    const job = created.data!.createJob;
+
+    const note = await gql(acme.token, `mutation($id: ID!) { addJobNote(id: $id, text: "Gate code is on the van") { kind message } }`, { id: job.id });
+    expect(note.data!.addJobNote).toEqual({ kind: 'note', message: 'Gate code is on the van' });
+
+    const edited = await gql(
+      acme.token,
+      `mutation($id: ID!, $v: Int!) { updateJobDetails(id: $id, title: "Bleed all radiators", notes: "Upstairs too", priority: normal, version: $v) { title priority events { kind message } } }`,
+      { id: job.id, v: job.version },
+    );
+    expect(edited.errors).toBeUndefined();
+    expect(edited.data!.updateJobDetails.priority).toBe('normal');
+    expect(edited.data!.updateJobDetails.events.map((e: { kind: string }) => e.kind)).toEqual(['created', 'assigned', 'note', 'priority']);
+
+    const free = await gql(acme.token, `{ availability(start: "2026-12-14T09:30:00Z", durationMinutes: 30) { technician { name } free conflict } }`);
+    expect(free.data!.availability).toEqual([
+      { technician: { name: 'Ana Ortiz' }, free: true, conflict: null },
+      { technician: { name: 'Ben Kowalski' }, free: false, conflict: 'Bleed all radiators' },
+    ]);
+
+    const customer = await gql(acme.token, `query($id: ID!) { customer(id: $id) { name jobCount jobs(limit: 1) { title } } }`, { id: acme.customer.id });
+    expect(customer.data!.customer).toMatchObject({ name: 'Greenway Bakery', jobs: [{ title: 'Bleed all radiators' }] });
+
+    const report = await gql(acme.token, `{ report(from: "2026-12-14T00:00:00Z", to: "2026-12-15T00:00:00Z") { jobs bookedMinutes technicians { technician { name } jobs } } }`);
+    expect(report.data!.report).toMatchObject({ jobs: 1, bookedMinutes: 60 });
+    expect(report.data!.report.technicians).toContainEqual({ technician: { name: 'Ben Kowalski' }, jobs: 1 });
+
+    const sneaky = await gql(globex.token, `query($id: ID!) { customer(id: $id) { name } }`, { id: acme.customer.id });
+    expect(sneaky.data!.customer).toBeNull();
+  });
 });

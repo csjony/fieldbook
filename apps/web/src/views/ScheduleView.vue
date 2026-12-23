@@ -1,20 +1,42 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import JobCard from '../components/JobCard.vue';
+import { useRoute, useRouter } from 'vue-router';
+import DayTimeline from '../components/DayTimeline.vue';
+import JobDrawer from '../components/JobDrawer.vue';
 import NewJobDialog from '../components/NewJobDialog.vue';
 import { localDay, shiftDay, useSchedule } from '../stores/schedule';
 
 const s = useSchedule();
+const route = useRoute();
+const router = useRouter();
 const creating = ref(false);
-onMounted(() => s.load());
-watch(() => s.day, () => s.load());
+
+// The day and the open job live in the address, so a link opens the same view.
+if (typeof route.query.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(route.query.day)) s.day = route.query.day;
+onMounted(async () => {
+  await s.load();
+  if (typeof route.query.job === 'string') await s.select(route.query.job);
+});
+watch(() => s.day, () => {
+  void s.load();
+  void s.select(null);
+  void router.replace({ query: s.day === localDay() ? {} : { day: s.day } });
+});
 
 const title = computed(() => new Date(`${s.day}T12:00:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
 const counts = computed(() => {
-  const open = s.jobs.filter((j) => j.status !== 'done' && j.status !== 'cancelled');
-  return { total: s.jobs.length, open: open.length, unassigned: open.filter((j) => !j.technician).length, overdue: open.filter((j) => j.overdue).length };
+  const live = s.jobs.filter((j) => j.status !== 'cancelled');
+  const open = live.filter((j) => j.status !== 'done');
+  return {
+    total: live.length,
+    done: live.length - open.length,
+    unassigned: open.filter((j) => !j.technician).length,
+    overdue: open.filter((j) => j.overdue).length,
+    urgent: open.filter((j) => j.priority === 'urgent').length,
+    hours: live.reduce((n, j) => n + j.durationMinutes, 0) / 60,
+  };
 });
-const initials = (name: string) => name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase();
+const at = (fn: () => Promise<unknown>) => void fn();
 </script>
 
 <template>
@@ -27,53 +49,56 @@ const initials = (name: string) => name.split(/\s+/).map((p) => p[0]).join('').s
         <h1>{{ title }}</h1>
         <input v-model="s.day" type="date" aria-label="Day" />
       </div>
-      <button type="button" class="primary" @click="creating = true">New job</button>
+      <button type="button" class="primary" @click="creating = true">+ New job</button>
     </div>
-    <div class="summary">
-      <span><b>{{ counts.total }}</b> jobs</span>
-      <span><b>{{ counts.open }}</b> open</span>
-      <span :class="{ warn: counts.unassigned }"><b>{{ counts.unassigned }}</b> unassigned</span>
-      <span :class="{ bad: counts.overdue }"><b>{{ counts.overdue }}</b> overdue</span>
+
+    <div class="kpis">
+      <div class="kpi"><b>{{ counts.total }}</b><span>jobs</span></div>
+      <div class="kpi"><b>{{ counts.done }}</b><span>done</span></div>
+      <div class="kpi"><b>{{ counts.hours.toFixed(1).replace('.0', '') }}</b><span>hours booked</span></div>
+      <div class="kpi" :class="{ warn: counts.unassigned }"><b>{{ counts.unassigned }}</b><span>unassigned</span></div>
+      <div class="kpi" :class="{ bad: counts.urgent }"><b>{{ counts.urgent }}</b><span>urgent</span></div>
+      <div class="kpi" :class="{ bad: counts.overdue }"><b>{{ counts.overdue }}</b><span>overdue</span></div>
       <span v-if="s.loading" class="muted">Loading…</span>
     </div>
+
     <p v-if="s.error" class="error banner" role="alert">{{ s.error }} <button type="button" class="ghost" @click="s.error = ''">Dismiss</button></p>
-    <div class="board">
-      <div v-for="col in s.columns" :key="col.technician?.id ?? 'none'" class="column" :class="{ unassigned: !col.technician }">
-        <h2>
-          <span class="avatar">{{ col.technician ? initials(col.technician.name) : '?' }}</span>
-          {{ col.technician?.name ?? 'Unassigned' }} <small>{{ col.jobs.length }}</small>
-        </h2>
-        <JobCard
-          v-for="job in col.jobs"
-          :key="job.id"
-          :job="job"
-          :technicians="s.technicians"
-          @status="(st) => s.setStatus(job, st)"
-          @assign="(t) => s.assign(job, t)"
-        />
-        <p v-if="col.jobs.length === 0" class="empty">No jobs</p>
-      </div>
+
+    <DayTimeline :day="s.day" :lanes="s.columns" :selected-id="s.selectedId" @select="(id) => s.select(id)" />
+    <div class="legend">
+      <span class="lg scheduled">Scheduled</span><span class="lg en_route">On the way</span><span class="lg in_progress">In progress</span>
+      <span class="lg done">Done</span><span class="lg overdue">Overdue</span><span class="lg urgent">Urgent</span>
+      <span class="muted">Click a job to assign, move or add a note.</span>
     </div>
-    <NewJobDialog v-if="creating" :day="s.day" :technicians="s.technicians" :submit="s.create" @close="creating = false" />
+
+    <JobDrawer
+      v-if="s.selected"
+      :job="s.selected"
+      :events="s.events"
+      :availability="s.availability"
+      @close="s.select(null)"
+      @status="(st) => at(() => s.setStatus(s.selected!, st))"
+      @assign="(t) => at(() => s.assign(s.selected!, t))"
+      @move="(start, d) => at(() => s.reschedule(s.selected!, start, d))"
+      @details="(d) => at(() => s.saveDetails(s.selected!, d))"
+      @note="(t) => at(() => s.addNote(s.selected!, t))"
+    />
+    <NewJobDialog v-if="creating" :day="s.day" :submit="s.create" :availability="(st, d) => s.availability(st, d)" @close="creating = false" />
   </section>
 </template>
 
 <style scoped>
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .day { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.day h1 { font-size: 20px; margin: 0 10px; }
-.summary { display: flex; gap: 18px; color: var(--muted); font-size: 14px; margin-bottom: 14px; }
-.summary b { color: var(--text); }
-.summary .warn b { color: var(--warn); }
-.summary .bad b { color: var(--err); }
-.muted { color: var(--muted); }
+.day h1 { font-size: 21px; margin: 0 10px; }
+.kpis { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; display: flex; gap: 6px; align-items: baseline; }
+.kpi b { font-size: 19px; font-variant-numeric: tabular-nums; } .kpi span { color: var(--muted); font-size: 13px; }
+.kpi.warn b { color: var(--warn); } .kpi.bad b { color: var(--err); }
+.muted { color: var(--muted); font-size: 13px; }
 .banner { background: #fff1f3; border: 1px solid #fecdd6; border-radius: 10px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; }
-.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); gap: 14px; overflow-x: auto; padding-bottom: 8px; }
-.column { background: #eef1f6; border-radius: 12px; padding: 10px; min-height: 200px; }
-.column.unassigned { background: #fdf6ec; }
-.column h2 { font-size: 15px; margin: 2px 2px 10px; display: flex; align-items: center; gap: 8px; }
-.column h2 small { margin-left: auto; color: var(--muted); font-weight: 500; }
-.avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: #fff; display: inline-grid; place-items: center; font-size: 12px; }
-.unassigned .avatar { background: #f79009; }
-.empty { color: #98a2b3; font-size: 14px; text-align: center; margin-top: 30px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 12.5px; color: #475467; }
+.lg::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; background: #2f6fe4; }
+.lg.en_route::before { background: #7a5af8; } .lg.in_progress::before { background: #f79009; } .lg.done::before { background: #12805c; }
+.lg.overdue::before { background: #d92d20; } .lg.urgent::before { background: #d92d20; border-radius: 50%; width: 8px; height: 8px; }
 </style>

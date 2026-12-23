@@ -1,0 +1,103 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { clock, initials, STATUS_LABEL, type Job, type Technician } from '../api';
+import { localDay, placeJobs, visibleHours } from '../stores/schedule';
+
+const props = defineProps<{ day: string; lanes: { technician: Technician | null; jobs: Job[] }[]; selectedId: string | null }>();
+const emit = defineEmits<{ select: [string] }>();
+
+const hours = computed(() => visibleHours(props.lanes.flatMap((l) => l.jobs), props.day));
+const ticks = computed(() => Array.from({ length: hours.value.to - hours.value.from + 1 }, (_, i) => hours.value.from + i));
+const rows = computed(() =>
+  props.lanes.map((lane) => {
+    const placed = placeJobs(lane.jobs, props.day, hours.value);
+    const booked = lane.jobs.filter((j) => j.status !== 'cancelled').reduce((n, j) => n + j.durationMinutes, 0);
+    return { ...lane, placed, height: Math.max(1, ...placed.map((p) => p.row + 1)), booked };
+  }),
+);
+
+// A line at the current time when the board shows today.
+const now = ref(new Date());
+let timer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => (timer = setInterval(() => (now.value = new Date()), 60_000)));
+onBeforeUnmount(() => clearInterval(timer));
+const nowLeft = computed(() => {
+  if (localDay(now.value) !== props.day) return null;
+  const h = now.value.getHours() + now.value.getMinutes() / 60;
+  if (h < hours.value.from || h > hours.value.to) return null;
+  return ((h - hours.value.from) / (hours.value.to - hours.value.from)) * 100;
+});
+
+const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
+</script>
+
+<template>
+  <div class="timeline" role="grid" aria-label="Day board">
+    <div class="axis" role="row">
+      <div class="lane-head" />
+      <div class="track">
+        <span v-for="h in ticks" :key="h" class="tick" :style="{ left: `${((h - hours.from) / (hours.to - hours.from)) * 100}%` }">{{ label(h) }}</span>
+      </div>
+    </div>
+    <div v-for="r in rows" :key="r.technician?.id ?? 'none'" class="lane" :class="{ unassigned: !r.technician }" role="row">
+      <div class="lane-head">
+        <span class="avatar">{{ r.technician ? initials(r.technician.name) : '?' }}</span>
+        <div>
+          <strong>{{ r.technician?.name ?? 'Unassigned' }}</strong>
+          <small v-if="r.technician">{{ (r.booked / 60).toFixed(1).replace('.0', '') }} h booked · {{ r.jobs.length }} jobs</small>
+          <small v-else>{{ r.jobs.length ? `${r.jobs.length} waiting for a technician` : 'Nothing waiting' }}</small>
+        </div>
+      </div>
+      <div class="track" :style="{ height: `${r.height * 62 + 10}px` }">
+        <span v-for="h in ticks" :key="h" class="grid" :style="{ left: `${((h - hours.from) / (hours.to - hours.from)) * 100}%` }" />
+        <span v-if="nowLeft !== null" class="now" :style="{ left: `${nowLeft}%` }" aria-hidden="true" />
+        <button
+          v-for="p in r.placed"
+          :key="p.job.id"
+          type="button"
+          class="block"
+          :class="[p.job.status, { overdue: p.job.overdue, urgent: p.job.priority === 'urgent', selected: p.job.id === selectedId }]"
+          :style="{ left: `${p.left}%`, width: `${p.width}%`, top: `${p.row * 62 + 5}px` }"
+          :data-testid="`job-${p.job.id}`"
+          :title="`${p.job.title} · ${clock(p.job.scheduledStart)}–${clock(p.job.scheduledEnd)} · ${STATUS_LABEL[p.job.status]}`"
+          @click="emit('select', p.job.id)"
+        >
+          <span class="b-title"><span v-if="p.job.priority === 'urgent'" class="dot" aria-label="Urgent" />{{ p.job.title }}</span>
+          <span class="b-meta">{{ clock(p.job.scheduledStart) }} · {{ p.job.customer.name }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.timeline { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow-x: auto; box-shadow: 0 1px 3px rgb(16 24 40 / 6%); }
+.axis, .lane { display: grid; grid-template-columns: 210px minmax(760px, 1fr); }
+.axis { position: sticky; top: 0; background: #fbfcfe; border-bottom: 1px solid var(--line); z-index: 2; }
+.axis .track { height: 32px; }
+.lane { border-bottom: 1px solid var(--line); }
+.lane:last-child { border-bottom: 0; }
+.lane.unassigned { background: #fffaf2; }
+.lane-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-right: 1px solid var(--line); }
+.lane-head strong { display: block; font-size: 14px; }
+.lane-head small { color: var(--muted); font-size: 12px; }
+.avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.unassigned .avatar { background: #f79009; }
+.track { position: relative; margin: 0 14px; }
+.tick { position: absolute; top: 9px; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.grid { position: absolute; top: 0; bottom: 0; width: 1px; background: #eef1f6; }
+.now { position: absolute; top: 0; bottom: 0; width: 2px; background: #f04438; z-index: 1; }
+.now::before { content: ''; position: absolute; top: -3px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: #f04438; }
+.block { position: absolute; height: 54px; padding: 6px 9px; text-align: left; border: 1px solid #c7d7fe; border-left: 4px solid var(--brand); background: #eef4ff;
+  border-radius: 9px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; z-index: 1; transition: box-shadow .15s, transform .05s; }
+.block:hover { box-shadow: 0 4px 14px rgb(16 24 40 / 14%); z-index: 3; }
+.block.selected { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
+.block.en_route { background: #f4f3ff; border-color: #d9d6fe; border-left-color: #7a5af8; }
+.block.in_progress { background: #fffaeb; border-color: #fedf89; border-left-color: #f79009; }
+.block.done { background: #ecfdf3; border-color: #abefc6; border-left-color: #12805c; }
+.block.cancelled { background: #f9fafb; border-color: #eaecf0; border-left-color: #98a2b3; opacity: .7; text-decoration: line-through; }
+.block.overdue { background: #fef3f2; border-color: #fda29b; border-left-color: #d92d20; }
+.b-title { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
+.b-meta { font-size: 11.5px; color: #475467; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d92d20; }
+</style>

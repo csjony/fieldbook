@@ -1,5 +1,6 @@
-// Demo data: one dispatcher's day at a heating company, plus a second company
-// whose jobs must never show up (row-level security keeps them apart).
+// Demo data: two weeks at a heating company (last week done, this week in
+// progress, next week booked), plus a second company whose jobs must never
+// show up (row-level security keeps them apart).
 import { hashToken } from '../../api/src/auth.js';
 import { withTenant, type Db } from './db.js';
 
@@ -23,31 +24,45 @@ const CUSTOMERS = [
   ['Brew Lab Coffee', '55 Call Lane, Leeds'],
   ['Northgate Gym', 'Unit 2, Northgate Retail Park'],
   ['Mr. Fischer', '18 Cardigan Road, Burley'],
+  ['Kirkgate Market Traders', 'Kirkgate, Leeds'],
+  ['Mrs. Novak', '41 Otley Road, Far Headingley'],
 ] as const;
 
-// [customer, technician (-1 = unassigned), start hour, minutes, title, notes, status, overdue]
-type Plan = [number, number, number, number, string, string, string, boolean];
+// [customer, technician (-1 = unassigned), start hour, minutes, title, notes, status, overdue, urgent]
+type Plan = [number, number, number, number, string, string, string, boolean, boolean?];
 const TODAY: Plan[] = [
   [0, 0, 8, 90, 'Annual boiler service', 'Side door, ask for Sam', 'done', false],
-  [2, 0, 10, 60, 'No hot water', 'Elderly customer, call 10 min before', 'in_progress', true],
+  [2, 0, 10, 60, 'No hot water', 'Elderly customer, call 10 min before', 'in_progress', true, true],
   [5, 0, 13, 120, 'Boiler pressure keeps dropping', '', 'scheduled', false],
   [3, 1, 8.5, 180, 'Heat pump commissioning', 'Sign in at reception', 'en_route', false],
-  [8, 1, 13, 90, 'Heat pump error E04', 'Unit on the roof, ladder on site', 'scheduled', false],
+  [8, 1, 13, 90, 'Heat pump error E04', 'Unit on the roof, ladder on site', 'scheduled', false, true],
   [1, 2, 9, 60, 'Radiator not heating (meeting room)', '', 'done', false],
   [4, 2, 11, 120, 'Replace three radiator valves', 'Flat 6B, concierge has keys', 'scheduled', false],
   [9, 2, 15, 60, 'Thermostat upgrade', 'Customer bought a smart thermostat', 'scheduled', false],
   [6, 3, 9.5, 90, 'Fuse board check before heat pump install', '', 'scheduled', false],
   [7, 3, 14, 60, 'Water heater tripping the breaker', 'Cafe closes at 5', 'scheduled', false],
   [0, -1, 15.5, 60, 'Gas safety certificate', 'Landlord request', 'scheduled', false],
-  [3, -1, 16, 45, 'Leaking radiator in classroom 4', 'After school only', 'scheduled', false],
+  [3, -1, 16, 45, 'Leaking radiator in classroom 4', 'After school only', 'scheduled', false, true],
 ];
-const OTHER_DAYS: [number, Plan][] = [
-  [-1, [4, 0, 9, 120, 'Boiler swap, flat 2A', '', 'done', false]],
-  [-1, [8, 1, 11, 60, 'Heat pump yearly service', '', 'done', false]],
-  [1, [2, 0, 9, 60, 'Follow-up: hot water check', '', 'scheduled', false]],
-  [1, [9, 3, 10, 120, 'Install heat pump controller', '', 'scheduled', false]],
-  [1, [5, -1, 14, 90, 'Annual service, dental chair room heater', '', 'scheduled', false]],
-  [2, [7, 2, 8, 60, 'Descale water heater', 'Before opening', 'scheduled', false]],
+
+// Routine work spread over the other days, so the reports and customer
+// histories have something to show.
+const ROUTINE = [
+  ['Annual boiler service', 90, 0],
+  ['Heat pump yearly service', 60, 1],
+  ['Bleed and balance radiators', 60, 2],
+  ['Check smart thermostat wiring', 60, 3],
+  ['Boiler swap', 180, 0],
+  ['Heat pump filter clean', 45, 1],
+  ['Replace radiator valve', 60, 2],
+  ['Install outdoor sensor', 90, 3],
+] as const;
+
+const NOTES = [
+  'Customer happy, booked next year\u2019s service',
+  'Parts ordered, follow-up needed',
+  'Pressure topped up, keep an eye on it',
+  'Left the old valve with the customer',
 ];
 
 function at(dayOffset: number, hour: number): Date {
@@ -56,6 +71,8 @@ function at(dayOffset: number, hour: number): Date {
   d.setDate(d.getDate() + dayOffset);
   return new Date(d.getTime() + hour * 3600_000);
 }
+
+const weekday = (offset: number) => ![0, 6].includes(at(offset, 12).getDay());
 
 async function company(db: Db, slug: string, name: string, token: string | null): Promise<string> {
   const { rows } = await db.query<{ id: string }>('INSERT INTO tenants (slug, name) VALUES ($1, $2) RETURNING id', [slug, name]);
@@ -75,16 +92,61 @@ export async function seed(db: Db): Promise<void> {
     for (const [name, address] of CUSTOMERS) {
       customers.push((await tx.query<{ id: string }>('INSERT INTO customers (tenant_id, name, address) VALUES ($1, $2, $3) RETURNING id', [tenant, name, address])).rows[0]!.id);
     }
-    const all: [number, Plan][] = [...TODAY.map((p): [number, Plan] => [0, p]), ...OTHER_DAYS];
-    for (const [day, [c, t, hour, minutes, title, notes, status, overdue]] of all) {
+
+    const plans: [number, Plan][] = TODAY.map((p): [number, Plan] => [0, p]);
+    let n = 0;
+    for (let day = -9; day <= 9; day++) {
+      if (day === 0 || !weekday(day)) continue;
+      for (let t = 0; t < TECHS.length; t++) {
+        // Two or three jobs a day each, with a gap for travel.
+        const count = 2 + ((day + t + 20) % 2);
+        let hour = 8 + ((t + day + 20) % 2) * 0.5;
+        for (let k = 0; k < count; k++) {
+          const [title, minutes] = ROUTINE[(n + t * 3 + k) % ROUTINE.length]!;
+          const status = day < 0 ? (n % 13 === 5 ? 'cancelled' : 'done') : 'scheduled';
+          plans.push([day, [(n * 5 + t) % CUSTOMERS.length, t, hour, minutes, title, '', status, false, n % 11 === 3]]);
+          hour += minutes / 60 + 0.5 + (k % 2) * 0.5;
+          n++;
+        }
+      }
+      if (day > 0 && day < 4) plans.push([day, [(n + 4) % CUSTOMERS.length, -1, 15, 60, 'Quote for a new boiler', 'Customer wants two options', 'scheduled', false]]);
+    }
+
+    let i = 0;
+    for (const [day, [c, t, hour, minutes, title, notes, status, overdue, urgent]] of plans) {
       const start = at(day, hour);
-      await tx.query(
-        `INSERT INTO jobs (tenant_id, customer_id, technician_id, title, notes, status, scheduled_start, scheduled_end, overdue)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [tenant, customers[c], t < 0 ? null : techs[t], title, notes, status, start, new Date(start.getTime() + minutes * 60_000), overdue],
+      // Booked as "scheduled", then moved through each step, so the history
+      // trigger writes what a real day would have written.
+      const { rows } = await tx.query<{ id: string; version: number }>(
+        `INSERT INTO jobs (tenant_id, customer_id, technician_id, title, notes, scheduled_start, scheduled_end, priority)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, version`,
+        [tenant, customers[c], t < 0 ? null : techs[t], title, notes, start, new Date(start.getTime() + minutes * 60_000), urgent ? 'urgent' : 'normal'],
       );
+      const id = rows[0]!.id;
+      const steps = { en_route: ['en_route'], in_progress: ['en_route', 'in_progress'], done: ['en_route', 'in_progress', 'done'], cancelled: ['cancelled'] }[status] ?? [];
+      for (const s of steps) await tx.query('UPDATE jobs SET status = $2 WHERE id = $1', [id, s]);
+      if (status === 'done' && i % 3 === 0) {
+        await tx.query("INSERT INTO job_events (tenant_id, job_id, kind, message) VALUES ($1, $2, 'note', $3)", [tenant, id, NOTES[i % NOTES.length]]);
+      }
+      if (overdue) await tx.query('UPDATE jobs SET overdue = true WHERE id = $1', [id]);
+      i++;
     }
   });
+
+  // History timestamps as they would have happened: booked a few days ahead,
+  // on the way half an hour before, started and finished on time. Run as the
+  // database owner, because the app role may only add history, never edit it.
+  await db.query(`
+    UPDATE job_events e SET created_at = CASE
+        WHEN e.message = 'Job booked' THEN j.scheduled_start - interval '3 days' - (abs(hashtext(j.id::text)) % 300) * interval '1 minute'
+        WHEN e.kind = 'assigned' THEN j.scheduled_start - interval '3 days' + interval '4 minutes' - (abs(hashtext(j.id::text)) % 300) * interval '1 minute'
+        WHEN e.message = 'Technician on the way' THEN j.scheduled_start - interval '25 minutes'
+        WHEN e.message = 'Work started' THEN j.scheduled_start + interval '3 minutes'
+        WHEN e.message = 'Job finished' THEN j.scheduled_end - interval '6 minutes'
+        WHEN e.message = 'Job cancelled' THEN j.scheduled_start - interval '1 day'
+        WHEN e.kind = 'note' THEN j.scheduled_end - interval '4 minutes'
+        ELSE e.created_at END
+      FROM jobs j WHERE j.id = e.job_id`);
 
   const other = await company(db, 'globex-plumbing', 'Globex Plumbing', null);
   await withTenant(db, other, async (tx) => {

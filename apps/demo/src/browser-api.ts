@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { fuzzystrmatch } from '@electric-sql/pglite/contrib/fuzzystrmatch';
 import schemaSql from '../../api/migrations/001_schema.sql?raw';
+import historySql from '../../api/migrations/002_history_priority.sql?raw';
 import { createApp } from '../../api/src/app.js';
 import type { Db as ServerDb } from '../../api/src/db.js';
 import type { JobSearch } from '../../api/src/search.js';
@@ -46,6 +47,7 @@ const lifecycle: Lifecycle = { started: async () => {}, rescheduled: async () =>
 export async function startBrowserApi(): Promise<(request: Request) => Promise<Response>> {
   const pg = await PGlite.create({ extensions: { btree_gist, fuzzystrmatch } });
   await pg.exec(schemaSql);
+  await pg.exec(historySql);
   await pg.exec('CREATE EXTENSION IF NOT EXISTS fuzzystrmatch');
   const db = createBrowserDb(pg);
   await seed(db);

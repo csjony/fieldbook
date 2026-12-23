@@ -1,8 +1,25 @@
 export type JobStatus = 'scheduled' | 'en_route' | 'in_progress' | 'done' | 'cancelled';
+export type Priority = 'normal' | 'urgent';
 
 export interface Technician {
   id: string;
   name: string;
+  skills?: string[];
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  address: string;
+  jobCount?: number;
+  lastVisit?: string | null;
+}
+
+export interface JobEvent {
+  id: string;
+  kind: string;
+  message: string;
+  at: string;
 }
 
 export interface Job {
@@ -14,9 +31,17 @@ export interface Job {
   scheduledEnd: string;
   durationMinutes: number;
   overdue: boolean;
+  priority: Priority;
   version: number;
-  customer: { id: string; name: string; address: string };
+  customer: Customer;
   technician: Technician | null;
+  events?: JobEvent[];
+}
+
+export interface Availability {
+  technician: Technician;
+  free: boolean;
+  conflict: string | null;
 }
 
 export class ApiError extends Error {
@@ -54,5 +79,33 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
   return body.data;
 }
 
-export const JOB_FIELDS = `id title notes status scheduledStart scheduledEnd durationMinutes overdue version
+export const JOB_FIELDS = `id title notes status scheduledStart scheduledEnd durationMinutes overdue priority version
   customer { id name address } technician { id name }`;
+
+export const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+
+/** "09:30" in the browser's time zone. */
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** "1 h 30 min", "45 min". */
+export function duration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h ? `${h} h` : '', m ? `${m} min` : ''].filter(Boolean).join(' ') || '0 min';
+}
+
+export const STATUS_LABEL: Record<JobStatus, string> = {
+  scheduled: 'Scheduled',
+  en_route: 'On the way',
+  in_progress: 'In progress',
+  done: 'Done',
+  cancelled: 'Cancelled',
+};
+
+export const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();

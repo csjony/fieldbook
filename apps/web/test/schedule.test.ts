@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, gql, type Job } from '../src/api';
-import { groupByTechnician, useSchedule } from '../src/stores/schedule';
+import { groupByTechnician, placeJobs, useSchedule, visibleHours } from '../src/stores/schedule';
 
 const ana = { id: 't1', name: 'Ana' };
 const ben = { id: 't2', name: 'Ben' };
@@ -14,6 +14,7 @@ const job = (id: string, start: string, technician: typeof ana | null, extra: Pa
   scheduledEnd: start,
   durationMinutes: 60,
   overdue: false,
+  priority: 'normal',
   version: 1,
   customer: { id: 'c1', name: 'Greenway Bakery', address: '12 Mill Lane' },
   technician,
@@ -29,6 +30,26 @@ describe('groupByTechnician', () => {
     expect(cols.map((c) => c.technician?.name ?? 'Unassigned')).toEqual(['Unassigned', 'Ana', 'Ben']);
     expect(cols[1]!.jobs.map((j) => j.id)).toEqual(['b', 'a']);
     expect(cols[2]!.jobs).toEqual([]);
+  });
+});
+
+describe('the day board layout', () => {
+  const at = (h: number, m = 0) => new Date(2026, 11, 10, h, m).toISOString();
+  const span = (id: string, from: [number, number], to: [number, number]) =>
+    job(id, at(...from), null, { scheduledEnd: at(...to) });
+
+  it('shows 07:00 to 19:00, widened for jobs outside those hours', () => {
+    expect(visibleHours([span('a', [9, 0], [10, 0])], '2026-12-10')).toEqual({ from: 7, to: 19 });
+    expect(visibleHours([span('a', [6, 30], [8, 0]), span('b', [19, 0], [20, 15])], '2026-12-10')).toEqual({ from: 6, to: 21 });
+  });
+
+  it('places jobs on the time axis and stacks the ones that overlap', () => {
+    const placed = placeJobs([span('b', [10, 0], [11, 0]), span('a', [7, 0], [10, 0]), span('c', [9, 0], [12, 0])], '2026-12-10', { from: 7, to: 19 });
+    expect(placed.map((p) => [p.job.id, p.row, Math.round(p.left), Math.round(p.width)])).toEqual([
+      ['a', 0, 0, 25],
+      ['c', 1, 17, 25],
+      ['b', 0, 25, 8],
+    ]);
   });
 });
 

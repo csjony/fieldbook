@@ -58,4 +58,24 @@ describe('Fieldbook in the browser', () => {
     expect(r.errors).toBeUndefined();
     expect(r.data!.searchJobs.map((j: { title: string }) => j.title)).toContain('Annual boiler service');
   });
+
+  it('has two weeks of history: job events, customer visits and a weekly report', async () => {
+    const r = await gql(`query($from: DateTime!, $to: DateTime!) { jobs(from: $from, to: $to) { title status events { message at } } }`, day());
+    const done = r.data!.jobs.find((j: { title: string }) => j.title === 'Annual boiler service');
+    expect(done.events.map((e: { message: string }) => e.message)).toEqual(['Job booked', 'Assigned to Ana Ortiz', 'Technician on the way', 'Work started', 'Job finished', 'Customer happy, booked next year\u2019s service']);
+    const times = done.events.map((e: { at: string }) => Date.parse(e.at));
+    expect([...times].sort((a, b) => a - b)).toEqual(times);
+
+    const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const report = await gql(`query($f: DateTime!, $t: DateTime!) { report(from: $f, to: $t) { jobs done technicians { technician { name } jobs } } }`, {
+      f: weekAgo,
+      t: new Date().toISOString(),
+    });
+    expect(report.errors).toBeUndefined();
+    expect(report.data!.report.done).toBeGreaterThan(10);
+    expect(report.data!.report.technicians).toHaveLength(4);
+
+    const customers = await gql('{ customers { name jobCount lastVisit } }');
+    expect(customers.data!.customers.filter((c: { lastVisit: string | null }) => c.lastVisit).length).toBeGreaterThan(5);
+  });
 });

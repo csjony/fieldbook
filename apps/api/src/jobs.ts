@@ -19,6 +19,9 @@ export function canTransition(from: JobStatus, to: JobStatus): boolean {
   return NEXT[from].includes(to);
 }
 
+export const PRIORITIES = ['normal', 'urgent'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export interface Job {
   id: string;
   tenantId: string;
@@ -30,7 +33,15 @@ export interface Job {
   scheduledStart: Date;
   scheduledEnd: Date;
   overdue: boolean;
+  priority: Priority;
   version: number;
+}
+
+export interface JobEvent {
+  id: string;
+  kind: string;
+  message: string;
+  at: Date;
 }
 
 export interface Technician {
@@ -44,10 +55,12 @@ export interface Customer {
   id: string;
   name: string;
   address: string;
+  jobCount?: number;
+  lastVisit?: Date | null;
 }
 
 const JOB_COLUMNS = `id, tenant_id AS "tenantId", customer_id AS "customerId", technician_id AS "technicianId", title, notes,
-  status, scheduled_start AS "scheduledStart", scheduled_end AS "scheduledEnd", overdue, version`;
+  status, scheduled_start AS "scheduledStart", scheduled_end AS "scheduledEnd", overdue, priority, version`;
 
 const uuid = z.uuid();
 const NewJob = z.object({
@@ -57,6 +70,7 @@ const NewJob = z.object({
   notes: z.string().max(5000).default(''),
   start: z.coerce.date(),
   durationMinutes: z.number().int().min(15).max(720),
+  priority: z.enum(PRIORITIES).default('normal'),
 });
 export type NewJobInput = z.input<typeof NewJob>;
 
@@ -106,8 +120,27 @@ export async function createCustomer(tx: Tx, tenantId: string, input: unknown): 
   return rows[0]!;
 }
 
+const CUSTOMER_COLUMNS = `c.id, c.name, c.address,
+  (SELECT count(*)::int FROM jobs j WHERE j.customer_id = c.id AND j.status <> 'cancelled') AS "jobCount",
+  (SELECT max(j.scheduled_start) FROM jobs j WHERE j.customer_id = c.id AND j.status = 'done') AS "lastVisit"`;
+
+/** Customers with how many jobs they have had and when the last finished visit was. */
 export async function listCustomers(tx: Tx): Promise<Customer[]> {
-  return (await tx.query<Customer>('SELECT id, name, address FROM customers ORDER BY name')).rows;
+  return (await tx.query<Customer>(`SELECT ${CUSTOMER_COLUMNS} FROM customers c ORDER BY c.name`)).rows;
+}
+
+export async function getCustomer(tx: Tx, id: string): Promise<Customer | null> {
+  if (!uuid.safeParse(id).success) return null;
+  return (await tx.query<Customer>(`SELECT ${CUSTOMER_COLUMNS} FROM customers c WHERE c.id = $1`, [id])).rows[0] ?? null;
+}
+
+/** A customer's jobs, newest first. */
+export async function customerJobs(tx: Tx, customerId: string, limit = 20): Promise<Job[]> {
+  const { rows } = await tx.query<Job>(
+    `SELECT ${JOB_COLUMNS} FROM jobs WHERE customer_id = $1 ORDER BY scheduled_start DESC LIMIT $2`,
+    [customerId, Math.min(Math.max(limit, 1), 100)],
+  );
+  return rows;
 }
 
 export async function getCustomers(tx: Tx, ids: readonly string[]): Promise<Map<string, Customer>> {
@@ -122,9 +155,9 @@ export async function createJob(tx: Tx, tenantId: string, input: NewJobInput): P
   const end = new Date(j.start.getTime() + j.durationMinutes * 60_000);
   try {
     const { rows } = await tx.query<Job>(
-      `INSERT INTO jobs (tenant_id, customer_id, technician_id, title, notes, scheduled_start, scheduled_end)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${JOB_COLUMNS}`,
-      [tenantId, j.customerId, j.technicianId ?? null, j.title, j.notes, j.start, end],
+      `INSERT INTO jobs (tenant_id, customer_id, technician_id, title, notes, scheduled_start, scheduled_end, priority)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${JOB_COLUMNS}`,
+      [tenantId, j.customerId, j.technicianId ?? null, j.title, j.notes, j.start, end, j.priority],
     );
     return rows[0]!;
   } catch (err) {
@@ -206,4 +239,123 @@ export async function rescheduleJob(tx: Tx, id: string, start: Date, durationMin
   if (job.status !== 'scheduled') throw new AppError('BAD_USER_INPUT', 'Only scheduled jobs can be moved');
   const end = new Date(r.start.getTime() + r.durationMinutes * 60_000);
   return updateAt(tx, id, version, 'scheduled_start = $3, scheduled_end = $4, overdue = false', [r.start, end]);
+}
+
+const Details = z.object({
+  title: z.string().trim().min(1).max(200),
+  notes: z.string().max(5000),
+  priority: z.enum(PRIORITIES),
+});
+
+/** Edits what the job is about. Allowed until the job is finished or cancelled. */
+export async function updateDetails(tx: Tx, id: string, input: unknown, version: number): Promise<Job> {
+  const d = parse(Details, input);
+  const job = await getJob(tx, id);
+  if (!job) throw new AppError('NOT_FOUND', 'Job not found');
+  if (job.status === 'done' || job.status === 'cancelled') throw new AppError('BAD_USER_INPUT', `A ${job.status} job cannot be edited`);
+  return updateAt(tx, id, version, 'title = $3, notes = $4, priority = $5', [d.title, d.notes, d.priority]);
+}
+
+export async function listEvents(tx: Tx, jobId: string): Promise<JobEvent[]> {
+  const { rows } = await tx.query<JobEvent>(
+    'SELECT id::text, kind, message, created_at AS at FROM job_events WHERE job_id = $1 ORDER BY created_at, id',
+    [jobId],
+  );
+  return rows;
+}
+
+/** Adds a note to the job's history, for example what the technician found. */
+export async function addNote(tx: Tx, tenantId: string, jobId: string, text: string): Promise<JobEvent> {
+  const message = parse(z.string().trim().min(1).max(2000), text);
+  if (!(await getJob(tx, jobId))) throw new AppError('NOT_FOUND', 'Job not found');
+  const { rows } = await tx.query<JobEvent>(
+    `INSERT INTO job_events (tenant_id, job_id, kind, message) VALUES ($1, $2, 'note', $3)
+     RETURNING id::text, kind, message, created_at AS at`,
+    [tenantId, jobId, message],
+  );
+  return rows[0]!;
+}
+
+export interface Availability {
+  technician: Technician;
+  free: boolean;
+  conflict: string | null;
+}
+
+/**
+ * Who could take a job at this time: every active technician, free ones first,
+ * with the job in the way for the busy ones. Uses the same overlap rule as the
+ * no_double_booking constraint, so "free" here means the booking will succeed.
+ */
+export async function availability(tx: Tx, start: Date, durationMinutes: number, exceptJobId: string | null): Promise<Availability[]> {
+  const r = parse(z.object({ start: z.coerce.date(), durationMinutes: z.number().int().min(15).max(720) }), { start, durationMinutes });
+  const end = new Date(r.start.getTime() + r.durationMinutes * 60_000);
+  const { rows } = await tx.query<{ id: string; name: string; skills: string[]; active: boolean; conflict: string | null }>(
+    `SELECT t.id, t.name, t.skills, t.active,
+            (SELECT j.title FROM jobs j
+              WHERE j.technician_id = t.id AND j.status <> 'cancelled'
+                AND ($3::uuid IS NULL OR j.id <> $3)
+                AND tstzrange(j.scheduled_start, j.scheduled_end) && tstzrange($1, $2)
+              ORDER BY j.scheduled_start LIMIT 1) AS conflict
+       FROM technicians t WHERE t.active
+      ORDER BY t.name`,
+    [r.start, end, exceptJobId && uuid.safeParse(exceptJobId).success ? exceptJobId : null],
+  );
+  return rows
+    .map(({ conflict, ...technician }) => ({ technician, free: conflict === null, conflict }))
+    .sort((a, b) => Number(b.free) - Number(a.free));
+}
+
+export interface TechnicianLoad {
+  technician: Technician;
+  jobs: number;
+  done: number;
+  bookedMinutes: number;
+}
+
+export interface Report {
+  jobs: number;
+  done: number;
+  cancelled: number;
+  open: number;
+  overdue: number;
+  urgent: number;
+  unassigned: number;
+  bookedMinutes: number;
+  technicians: TechnicianLoad[];
+}
+
+/** Totals for a period, and how much each technician was booked. */
+export async function report(tx: Tx, from: Date, to: Date): Promise<Report> {
+  if (to <= from) throw new AppError('BAD_USER_INPUT', 'to must be after from');
+  if (to.getTime() - from.getTime() > 92 * 24 * 3600_000) throw new AppError('BAD_USER_INPUT', 'range is longer than 92 days');
+  const minutes = `extract(epoch FROM j.scheduled_end - j.scheduled_start)::int / 60`;
+  const totals = (
+    await tx.query<Omit<Report, 'technicians'>>(
+      `SELECT count(*)::int AS jobs,
+              count(*) FILTER (WHERE status = 'done')::int AS done,
+              count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+              count(*) FILTER (WHERE status NOT IN ('done', 'cancelled'))::int AS open,
+              count(*) FILTER (WHERE overdue)::int AS overdue,
+              count(*) FILTER (WHERE priority = 'urgent' AND status <> 'cancelled')::int AS urgent,
+              count(*) FILTER (WHERE technician_id IS NULL AND status <> 'cancelled')::int AS unassigned,
+              coalesce(sum(${minutes}) FILTER (WHERE status <> 'cancelled'), 0)::int AS "bookedMinutes"
+         FROM jobs j WHERE j.scheduled_start >= $1 AND j.scheduled_start < $2`,
+      [from, to],
+    )
+  ).rows[0]!;
+  const { rows } = await tx.query<{ id: string; name: string; skills: string[]; active: boolean; jobs: number; done: number; bookedMinutes: number }>(
+    `SELECT t.id, t.name, t.skills, t.active,
+            count(j.id) FILTER (WHERE j.status <> 'cancelled')::int AS jobs,
+            count(j.id) FILTER (WHERE j.status = 'done')::int AS done,
+            coalesce(sum(${minutes}) FILTER (WHERE j.status <> 'cancelled'), 0)::int AS "bookedMinutes"
+       FROM technicians t
+       LEFT JOIN jobs j ON j.technician_id = t.id AND j.scheduled_start >= $1 AND j.scheduled_start < $2
+      GROUP BY t.id ORDER BY t.name`,
+    [from, to],
+  );
+  return {
+    ...totals,
+    technicians: rows.map(({ jobs, done, bookedMinutes, ...technician }) => ({ technician, jobs, done, bookedMinutes })),
+  };
 }
