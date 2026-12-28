@@ -21,6 +21,7 @@ watch(() => route.path, (p, old) => old === '/sign-in' && loadCompany());
 
 function signOut() {
   token.clear();
+  sessionStorage.setItem('fieldbook.signedOut', '1');
   company.value = '';
   void router.push('/sign-in');
 }

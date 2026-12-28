@@ -12,4 +12,8 @@ export const router = createRouter({
   ],
 });
 
+// The demo opens straight on the dispatcher's schedule; signing out shows the sign-in page for the rest of the tab.
+const demoToken = import.meta.env.VITE_DEMO_TOKEN as string | undefined;
+if (demoToken && !token.get() && !sessionStorage.getItem('fieldbook.signedOut')) token.set(demoToken);
+
 router.beforeEach((to) => (to.path !== '/sign-in' && !token.get() ? '/sign-in' : true));

@@ -13,8 +13,8 @@ const shot = async (name) => {
 };
 
 await page.goto(base);
-await page.getByRole('button', { name: 'Sign in as the demo dispatcher' }).click({ timeout: 60_000 });
-await page.locator('.block', { hasText: 'No hot water' }).waitFor();
+// The demo opens straight on the dispatcher's schedule.
+await page.locator('.block', { hasText: 'No hot water' }).waitFor({ timeout: 60_000 });
 await shot('board');
 
 // A job's drawer: who is free, history and notes.
