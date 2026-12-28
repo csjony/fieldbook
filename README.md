@@ -18,7 +18,7 @@
 
 </div>
 
-> Portfolio project, built with AI-assisted engineering..
+> Portfolio project, built with AI-assisted engineering.
 
 ![Fieldbook walkthrough: the day board, a job, a new job, a double booking refused, customers and reports](docs/walkthrough.gif)
 
