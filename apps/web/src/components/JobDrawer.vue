@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { clock, duration, STATUS_LABEL, type Availability, type Job, type JobEvent, type Priority } from '../api';
+import { clock, isOverdue, duration, STATUS_LABEL, type Availability, type Job, type JobEvent, type Priority } from '../api';
 import { NEXT_STATUS } from '../stores/schedule';
 
 const props = defineProps<{
@@ -69,7 +69,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric'
         <div class="chips">
           <span class="chip" :class="job.status">{{ STATUS_LABEL[job.status] }}</span>
           <span v-if="job.priority === 'urgent'" class="chip urgent">Urgent</span>
-          <span v-if="job.overdue" class="chip overdue">Overdue</span>
+          <span v-if="isOverdue(job)" class="chip overdue">Overdue</span>
         </div>
         <h2>{{ job.title }}</h2>
       </div>
@@ -85,7 +85,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric'
       <div><dt>Technician</dt><dd>{{ job.technician?.name ?? 'Not assigned yet' }}</dd></div>
       <div v-if="job.notes"><dt>Notes</dt><dd class="notes">{{ job.notes }}</dd></div>
     </dl>
-    <p v-if="job.overdue" class="flag">Still open after its planned end. Check in with the technician.</p>
+    <p v-if="isOverdue(job)" class="flag">Still open after its planned end. Check in with the technician.</p>
 
     <div v-if="actions.length" class="actions">
       <button v-for="a in actions" :key="a.to" type="button" :class="a.to === 'cancelled' ? 'danger-ghost' : 'primary'" @click="emit('status', a.to)">{{ a.label }}</button>

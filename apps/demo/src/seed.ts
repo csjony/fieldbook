@@ -125,7 +125,23 @@ export async function seed(db: Db): Promise<void> {
     }
 
     let i = 0;
-    for (const [day, [c, t, hour, minutes, title, notes, status, overdue, urgent]] of plans) {
+    // Today's jobs move with the clock, so the board tells the same story whenever it is opened: finished jobs
+    // are done, the current one is under way, the next is on the way. "No hot water" is the one running late,
+    // and unassigned jobs wait for a technician whatever the time. The overdue flag is what the job's workflow
+    // would have set by now: open an hour past the planned end.
+    const nowH = (Date.now() - at(0, 0).getTime()) / 3600_000;
+    const live = (t: number, hour: number, minutes: number, title: string, planned: string): string => {
+      if (t < 0) return 'scheduled';
+      const end = hour + minutes / 60;
+      if (title === 'No hot water') return nowH >= hour ? 'in_progress' : nowH >= hour - 0.5 ? 'en_route' : 'scheduled';
+      if (nowH >= end) return planned === 'cancelled' ? 'cancelled' : 'done';
+      if (nowH >= hour) return 'in_progress';
+      if (nowH >= hour - 0.5) return 'en_route';
+      return 'scheduled';
+    };
+    for (const [day, [c, t, hour, minutes, title, notes, planned, , urgent]] of plans) {
+      const status = day === 0 ? live(t, hour, minutes, title, planned) : planned;
+      const overdue = day === 0 && !['done', 'cancelled'].includes(status) && nowH > hour + minutes / 60 + 1;
       const start = at(day, hour);
       // Booked as "scheduled", then moved through each step, so the history
       // trigger writes what a real day would have written.

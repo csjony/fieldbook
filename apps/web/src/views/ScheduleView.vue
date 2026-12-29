@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import DayAgenda from '../components/DayAgenda.vue';
 import DayTimeline from '../components/DayTimeline.vue';
 import Icon from '../components/AppIcon.vue';
-import { clock } from '../api';
+import { clock, isOverdue } from '../api';
 import JobDrawer from '../components/JobDrawer.vue';
 import NewJobDialog from '../components/NewJobDialog.vue';
 import { localDay, shiftDay, useSchedule } from '../stores/schedule';
@@ -34,7 +34,7 @@ const counts = computed(() => {
     total: live.length,
     done: live.length - open.length,
     unassigned: open.filter((j) => !j.technician).length,
-    overdue: open.filter((j) => j.overdue).length,
+    overdue: open.filter((j) => isOverdue(j)).length,
     urgent: open.filter((j) => j.priority === 'urgent').length,
     hours: live.reduce((n, j) => n + j.durationMinutes, 0) / 60,
   };
@@ -45,8 +45,9 @@ const at = (fn: () => Promise<unknown>) => void fn();
 const phone = ref(false);
 const mq = matchMedia('(max-width: 760px)');
 const onMq = () => (phone.value = mq.matches);
-onMounted(() => { onMq(); mq.addEventListener('change', onMq); });
-onBeforeUnmount(() => mq.removeEventListener('change', onMq));
+const refresh = () => void s.load(true);
+onMounted(() => { onMq(); mq.addEventListener('change', onMq); addEventListener('fieldbook:live', refresh); });
+onBeforeUnmount(() => { mq.removeEventListener('change', onMq); removeEventListener('fieldbook:live', refresh); });
 
 // A drag on the board moves the job, then offers to put it back.
 const moved = ref<{ text: string; undo: () => void } | null>(null);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The day as a list, for phones: one group per technician, each job a card with its time, customer and status.
-import { clock, initials, STATUS_LABEL, type Job, type Technician } from '../api';
+import { clock, isOverdue, initials, STATUS_LABEL, type Job, type Technician } from '../api';
 import Icon from './AppIcon.vue';
 
 defineProps<{ lanes: { technician: Technician | null; jobs: Job[] }[]; selectedId: string | null }>();
@@ -21,7 +21,7 @@ const emit = defineEmits<{ select: [string] }>();
         :key="j.id"
         type="button"
         class="card"
-        :class="[j.status, { overdue: j.overdue, selected: j.id === selectedId }]"
+        :class="[j.status, { overdue: isOverdue(j), selected: j.id === selectedId }]"
         @click="emit('select', j.id)"
       >
         <span class="time"><b>{{ clock(j.scheduledStart) }}</b><small>{{ clock(j.scheduledEnd) }}</small></span>
@@ -29,7 +29,7 @@ const emit = defineEmits<{ select: [string] }>();
           <b><span v-if="j.priority === 'urgent'" class="dot" aria-label="Urgent" />{{ j.title }}</b>
           <small><Icon n="map-pin" :size="13" />{{ j.customer.name }}</small>
         </span>
-        <span class="chip" :class="j.status">{{ j.overdue ? 'Overdue' : STATUS_LABEL[j.status] }}</span>
+        <span class="chip" :class="j.status">{{ isOverdue(j) ? 'Overdue' : STATUS_LABEL[j.status] }}</span>
       </button>
     </section>
   </div>

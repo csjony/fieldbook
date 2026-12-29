@@ -107,8 +107,9 @@ export const useSchedule = defineStore('schedule', {
     selected: (s) => s.jobs.find((j) => j.id === s.selectedId) ?? null,
   },
   actions: {
-    async load() {
-      this.loading = true;
+    /** quiet: refresh what's on screen without the loading state (the demo does this once its database is up). */
+    async load(quiet = false) {
+      if (!quiet) this.loading = true;
       this.error = '';
       try {
         const from = new Date(`${this.day}T00:00:00`);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { clock, initials, STATUS_LABEL, type Job, type Technician } from '../api';
+import { clock, isOverdue, initials, STATUS_LABEL, type Job, type Technician } from '../api';
 import { localDay, placeJobs, visibleHours } from '../stores/schedule';
 
 const props = defineProps<{ day: string; lanes: { technician: Technician | null; jobs: Job[] }[]; selectedId: string | null }>();
@@ -101,7 +101,7 @@ const pct = (m: number) => ((m - hours.value.from * 60) / ((hours.value.to - hou
           :key="p.job.id"
           type="button"
           class="block"
-          :class="[p.job.status, { overdue: p.job.overdue, urgent: p.job.priority === 'urgent', selected: p.job.id === selectedId, lifted: drag?.id === p.job.id, movable: p.job.status === 'scheduled' }]"
+          :class="[p.job.status, { overdue: isOverdue(p.job), urgent: p.job.priority === 'urgent', selected: p.job.id === selectedId, lifted: drag?.id === p.job.id, movable: p.job.status === 'scheduled' }]"
           :style="{ left: `${p.left}%`, width: `${p.width}%`, top: `${p.row * 62 + 5}px`, transform: drag?.id === p.job.id ? `translate(${drag.dx}px, ${drag.dy}px)` : undefined }"
           :data-testid="`job-${p.job.id}`"
           :title="`${p.job.title} · ${clock(p.job.scheduledStart)}–${clock(p.job.scheduledEnd)} · ${STATUS_LABEL[p.job.status]}`"
@@ -154,12 +154,12 @@ const pct = (m: number) => ((m - hours.value.from * 60) / ((hours.value.to - hou
 .block.done { background: #ecfdf3; border-color: #abefc6; border-left-color: #12805c; }
 .block.cancelled { background: #f9fafb; border-color: #eaecf0; border-left-color: #98a2b3; opacity: .7; text-decoration: line-through; }
 .block.overdue { background: #fef3f2; border-color: #fda29b; border-left-color: #d92d20; }
-.b-title { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
+.b-title { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .b-meta { font-size: 11.5px; color: #475467; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Short jobs: the title gets both lines, the rest is in the tooltip. */
 @container (max-width: 120px) {
   .b-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
   .b-meta { display: none; }
 }
-.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d92d20; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #d92d20; margin-right: 5px; vertical-align: 1px; }
 </style>

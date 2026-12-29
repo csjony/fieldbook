@@ -57,9 +57,14 @@ describe('JobDrawer', () => {
     expect(w.emitted('note')).toEqual([['Customer will be out until 10']]);
   });
 
-  it('flags an overdue job and offers nothing to change once it is done', async () => {
-    const w = await drawer({ ...base, status: 'done', overdue: true });
+  it('flags an open job past its end', async () => {
+    const w = await drawer({ ...base, status: 'in_progress' });
     expect(w.find('.flag').text()).toContain('Still open after its planned end');
+  });
+
+  it('offers nothing to change once a job is done, late or not', async () => {
+    const w = await drawer({ ...base, status: 'done', overdue: true });
+    expect(w.find('.flag').exists()).toBe(false);
     expect(w.find('.actions').exists()).toBe(false);
     expect(w.find('.move').exists()).toBe(false);
   });

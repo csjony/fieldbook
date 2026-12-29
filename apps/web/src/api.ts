@@ -22,6 +22,13 @@ export interface JobEvent {
   at: string;
 }
 
+/** Open and past its planned end: what the board marks overdue. The server's own flag (set an hour after
+ * the end by the job's workflow) also counts, so a job flagged there never shows as on time here. */
+export function isOverdue(j: Pick<Job, 'status' | 'scheduledEnd' | 'overdue'>, now = Date.now()): boolean {
+  if (j.status === 'done' || j.status === 'cancelled') return false;
+  return j.overdue || new Date(j.scheduledEnd).getTime() < now;
+}
+
 export interface Job {
   id: string;
   title: string;
