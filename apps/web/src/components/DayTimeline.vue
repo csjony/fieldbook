@@ -4,7 +4,7 @@ import { clock, initials, STATUS_LABEL, type Job, type Technician } from '../api
 import { localDay, placeJobs, visibleHours } from '../stores/schedule';
 
 const props = defineProps<{ day: string; lanes: { technician: Technician | null; jobs: Job[] }[]; selectedId: string | null }>();
-const emit = defineEmits<{ select: [string] }>();
+const emit = defineEmits<{ select: [string]; drop: [string, string | null, string] }>();
 
 const hours = computed(() => visibleHours(props.lanes.flatMap((l) => l.jobs), props.day));
 const ticks = computed(() => Array.from({ length: hours.value.to - hours.value.from + 1 }, (_, i) => hours.value.from + i));
@@ -29,17 +29,59 @@ const nowLeft = computed(() => {
 });
 
 const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
+const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+// Drag a job to another time or another technician: it snaps to 15 minutes, and a marker shows where it lands.
+// A press without moving is a click, which opens the job as before (and Enter does the same from the keyboard).
+const board = ref<HTMLElement | null>(null);
+const drag = ref<{ id: string; dx: number; dy: number; lane: number; mins: number; minutes: number } | null>(null);
+let start: { id: string; x0: number; y0: number; moved: boolean; minutes: number; lane0: number; track: DOMRect; off: number } | null = null;
+let suppressClick = false;
+function down(e: PointerEvent, job: Job, lane: number) {
+  if (e.button !== 0 || job.status !== 'scheduled') return;
+  const el = e.currentTarget as HTMLElement;
+  start = { id: job.id, x0: e.clientX, y0: e.clientY, moved: false, minutes: job.durationMinutes, lane0: lane, track: el.parentElement!.getBoundingClientRect(), off: e.clientX - el.getBoundingClientRect().left };
+  el.setPointerCapture(e.pointerId);
+}
+function move(e: PointerEvent) {
+  if (!start) return;
+  const dx = e.clientX - start.x0, dy = e.clientY - start.y0;
+  if (!start.moved && Math.hypot(dx, dy) < 5) return;
+  start.moved = true;
+  const lanes = [...(board.value?.querySelectorAll<HTMLElement>('.lane') ?? [])];
+  let lane = lanes.findIndex((l) => { const r = l.getBoundingClientRect(); return e.clientY >= r.top && e.clientY < r.bottom; });
+  if (lane < 0) lane = drag.value?.lane ?? start.lane0;
+  const span = (hours.value.to - hours.value.from) * 60;
+  const raw = hours.value.from * 60 + ((e.clientX - start.off - start.track.left) / start.track.width) * span;
+  const mins = Math.min(hours.value.to * 60 - start.minutes, Math.max(hours.value.from * 60, Math.round(raw / 15) * 15));
+  drag.value = { id: start.id, dx, dy, lane, mins, minutes: start.minutes };
+}
+function up() {
+  const s = start, d = drag.value;
+  start = null;
+  drag.value = null;
+  if (!s?.moved || !d) return;
+  suppressClick = true;
+  setTimeout(() => (suppressClick = false), 0);
+  const when = new Date(`${props.day}T00:00:00`);
+  when.setMinutes(d.mins);
+  emit('drop', d.id, rows.value[d.lane]?.technician?.id ?? null, when.toISOString());
+}
+function cancelDrag(e: KeyboardEvent) { if (e.key === 'Escape' && start) { start = null; drag.value = null; } }
+onMounted(() => addEventListener('keydown', cancelDrag));
+onBeforeUnmount(() => removeEventListener('keydown', cancelDrag));
+const pct = (m: number) => ((m - hours.value.from * 60) / ((hours.value.to - hours.value.from) * 60)) * 100;
 </script>
 
 <template>
-  <div class="timeline" role="grid" aria-label="Day board">
+  <div ref="board" class="timeline" :class="{ dragging: drag }" role="grid" aria-label="Day board">
     <div class="axis" role="row">
       <div class="lane-head" />
       <div class="track">
         <span v-for="h in ticks" :key="h" class="tick" :style="{ left: `${((h - hours.from) / (hours.to - hours.from)) * 100}%` }">{{ label(h) }}</span>
       </div>
     </div>
-    <div v-for="r in rows" :key="r.technician?.id ?? 'none'" class="lane" :class="{ unassigned: !r.technician }" role="row">
+    <div v-for="(r, li) in rows" :key="r.technician?.id ?? 'none'" class="lane" :class="{ unassigned: !r.technician, target: drag && drag.lane === li }" role="row">
       <div class="lane-head">
         <span class="avatar">{{ r.technician ? initials(r.technician.name) : '?' }}</span>
         <div>
@@ -51,16 +93,23 @@ const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
       <div class="track" :style="{ height: `${r.height * 62 + 10}px` }">
         <span v-for="h in ticks" :key="h" class="grid" :style="{ left: `${((h - hours.from) / (hours.to - hours.from)) * 100}%` }" />
         <span v-if="nowLeft !== null" class="now" :style="{ left: `${nowLeft}%` }" aria-hidden="true" />
+        <span v-if="drag && drag.lane === li" class="ghost" :style="{ left: `${pct(drag.mins)}%`, width: `${pct(drag.mins + drag.minutes) - pct(drag.mins)}%` }" aria-hidden="true">
+          {{ hm(drag.mins) }}–{{ hm(drag.mins + drag.minutes) }}
+        </span>
         <button
           v-for="p in r.placed"
           :key="p.job.id"
           type="button"
           class="block"
-          :class="[p.job.status, { overdue: p.job.overdue, urgent: p.job.priority === 'urgent', selected: p.job.id === selectedId }]"
-          :style="{ left: `${p.left}%`, width: `${p.width}%`, top: `${p.row * 62 + 5}px` }"
+          :class="[p.job.status, { overdue: p.job.overdue, urgent: p.job.priority === 'urgent', selected: p.job.id === selectedId, lifted: drag?.id === p.job.id, movable: p.job.status === 'scheduled' }]"
+          :style="{ left: `${p.left}%`, width: `${p.width}%`, top: `${p.row * 62 + 5}px`, transform: drag?.id === p.job.id ? `translate(${drag.dx}px, ${drag.dy}px)` : undefined }"
           :data-testid="`job-${p.job.id}`"
           :title="`${p.job.title} · ${clock(p.job.scheduledStart)}–${clock(p.job.scheduledEnd)} · ${STATUS_LABEL[p.job.status]}`"
-          @click="emit('select', p.job.id)"
+          @click="!suppressClick && emit('select', p.job.id)"
+          @pointerdown="down($event, p.job, li)"
+          @pointermove="move"
+          @pointerup="up"
+          @pointercancel="up"
         >
           <span class="b-title"><span v-if="p.job.priority === 'urgent'" class="dot" aria-label="Urgent" />{{ p.job.title }}</span>
           <span class="b-meta">{{ clock(p.job.scheduledStart) }} · {{ p.job.customer.name }}</span>
@@ -93,6 +142,13 @@ const label = (h: number) => `${String(h).padStart(2, '0')}:00`;
   container-type: inline-size; }
 .block:hover { box-shadow: 0 4px 14px rgb(16 24 40 / 14%); z-index: 3; }
 .block.selected { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
+.block.movable { cursor: grab; touch-action: none; }
+.block.lifted { z-index: 6; cursor: grabbing; box-shadow: 0 14px 30px rgb(16 24 40 / 25%); opacity: .92; transition: none; }
+.dragging .block:not(.lifted) { pointer-events: none; }
+.lane.target { background: #f5f8ff; }
+.ghost { position: absolute; top: 5px; height: 54px; border: 2px dashed var(--brand); border-radius: 9px; background: rgb(37 99 235 / 8%); color: var(--brand); font-size: 12px; font-weight: 700;
+  display: grid; place-items: center; z-index: 2; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .block { transition: none; } }
 .block.en_route { background: #f4f3ff; border-color: #d9d6fe; border-left-color: #7a5af8; }
 .block.in_progress { background: #fffaeb; border-color: #fedf89; border-left-color: #f79009; }
 .block.done { background: #ecfdf3; border-color: #abefc6; border-left-color: #12805c; }

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Daily, so the recorded first view matches the day visitors see (the jobs are seeded around today).
+  schedule:
+    - cron: "15 8 * * *"
 
 permissions:
   contents: write
@@ -39,6 +42,7 @@ jobs:
           mkdir -p site/fieldbook/shots
           (cd site && python3 -m http.server 8000 >/dev/null 2>&1 &)
           sleep 1
+          node .github/scripts/record-demo.mjs http://localhost:8000/fieldbook/ site/fieldbook/demo-recorded.json
           node .github/scripts/shots.mjs http://localhost:8000/fieldbook/ site/fieldbook/shots
       - name: Publish to GitHub Pages
         if: github.ref == 'refs/heads/main'

@@ -48,22 +48,22 @@ export async function startBrowserApi(): Promise<(request: Request) => Promise<R
   const pg = await PGlite.create({ extensions: { btree_gist, fuzzystrmatch } });
   await pg.exec(schemaSql);
   await pg.exec(historySql);
+  // Ids made from a counter (shaped like random version-4 UUIDs) instead of gen_random_uuid(), so every visit on the same day gets the same ids and a
+  // recorded first view (below) matches the database that starts behind it.
+  await pg.exec(`CREATE SEQUENCE demo_ids;
+    CREATE FUNCTION demo_uuid() RETURNS uuid LANGUAGE sql AS $f$
+      SELECT (substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-4' || substr(h, 14, 3) || '-8' || substr(h, 18, 3) || '-' || substr(h, 21, 12))::uuid
+      FROM md5('fieldbook-demo-' || nextval('demo_ids')) h $f$;
+    GRANT EXECUTE ON FUNCTION demo_uuid() TO fieldbook_app;
+    DO $$ DECLARE r record; BEGIN
+      FOR r IN SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND column_default LIKE 'gen_random_uuid()%' LOOP
+        EXECUTE format('ALTER TABLE %I ALTER COLUMN %I SET DEFAULT demo_uuid()', r.table_name, r.column_name);
+      END LOOP;
+    END $$;
+    GRANT USAGE ON SEQUENCE demo_ids TO fieldbook_app;`);
   await pg.exec('CREATE EXTENSION IF NOT EXISTS fuzzystrmatch');
   const db = createBrowserDb(pg);
   await seed(db);
   const yoga = createApp({ db: db as unknown as ServerDb, search: browserSearch(db), lifecycle });
   return (request) => Promise.resolve(yoga.fetch(request));
-}
-
-/** Routes the app's POST /graphql calls to the in-page API. */
-export async function installBrowserApi(target: typeof globalThis = globalThis): Promise<void> {
-  const handle = await startBrowserApi();
-  const realFetch = target.fetch.bind(target);
-  target.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (url === '/graphql' || new URL(url, 'http://local').pathname.endsWith('/graphql')) {
-      return handle(new Request('http://fieldbook.local/graphql', init));
-    }
-    return realFetch(input, init);
-  };
 }

@@ -171,6 +171,16 @@ export const useSchedule = defineStore('schedule', {
     reschedule(job: Job, start: string, durationMinutes: number) {
       return this.change(job, MUTATIONS.move, { start, d: durationMinutes }, 'Could not move the job');
     },
+    /** A drag on the board: a new start, a new technician, or both; the second change uses the job the first returned. */
+    async moveTo(job: Job, technicianId: string | null, start: string): Promise<string | null> {
+      if (new Date(start).getTime() !== new Date(job.scheduledStart).getTime()) {
+        const err = await this.reschedule(job, start, job.durationMinutes);
+        if (err) return err;
+      }
+      const now = this.jobs.find((j) => j.id === job.id) ?? job;
+      if ((now.technician?.id ?? null) !== technicianId) return this.assign(now, technicianId);
+      return null;
+    },
     saveDetails(job: Job, d: { title: string; notes: string; priority: Priority }) {
       return this.change(job, MUTATIONS.details, { title: d.title, notes: d.notes, p: d.priority }, 'Could not save the job');
     },
