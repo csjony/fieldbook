@@ -6,10 +6,10 @@ import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { fuzzystrmatch } from '@electric-sql/pglite/contrib/fuzzystrmatch';
 import schemaSql from '../../api/migrations/001_schema.sql?raw';
 import historySql from '../../api/migrations/002_history_priority.sql?raw';
+import whoSql from '../../api/migrations/003_who_and_follow_up.sql?raw';
 import { createApp } from '../../api/src/app.js';
 import type { Db as ServerDb } from '../../api/src/db.js';
 import type { JobSearch } from '../../api/src/search.js';
-import type { Lifecycle } from '../../api/src/temporal/lifecycle.js';
 import { createBrowserDb, withTenant, type Db } from './db.js';
 import { seed } from './seed.js';
 
@@ -41,13 +41,11 @@ export function browserSearch(db: Db): JobSearch {
   } as unknown as JobSearch;
 }
 
-/** Temporal stand-in: reminders and overdue checks are seeded instead of scheduled. */
-const lifecycle: Lifecycle = { started: async () => {}, rescheduled: async () => {}, closed: async () => {} };
-
 export async function startBrowserApi(): Promise<(request: Request) => Promise<Response>> {
   const pg = await PGlite.create({ extensions: { btree_gist, fuzzystrmatch } });
   await pg.exec(schemaSql);
   await pg.exec(historySql);
+  await pg.exec(whoSql);
   // Ids made from a counter (shaped like random version-4 UUIDs) instead of gen_random_uuid(), so every visit on the same day gets the same ids and a
   // recorded first view (below) matches the database that starts behind it.
   await pg.exec(`CREATE SEQUENCE demo_ids;
@@ -64,6 +62,7 @@ export async function startBrowserApi(): Promise<(request: Request) => Promise<R
   await pg.exec('CREATE EXTENSION IF NOT EXISTS fuzzystrmatch');
   const db = createBrowserDb(pg);
   await seed(db);
-  const yoga = createApp({ db: db as unknown as ServerDb, search: browserSearch(db), lifecycle });
+  // No worker here: reminders and overdue flags are seeded instead of scheduled.
+  const yoga = createApp({ db: db as unknown as ServerDb, search: browserSearch(db) });
   return (request) => Promise.resolve(yoga.fetch(request));
 }

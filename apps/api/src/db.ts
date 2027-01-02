@@ -13,13 +13,14 @@ export function createPool(url: string): Db {
 /**
  * Runs fn in a transaction as the restricted app role, with the tenant set
  * for row-level security. Every tenant-scoped query must go through here.
+ * actor is who the job history names for changes made in it.
  */
-export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: Tx) => Promise<T>, actor = ''): Promise<T> {
   const tx = await db.connect();
   try {
     await tx.query('BEGIN');
     await tx.query('SET LOCAL ROLE fieldbook_app');
-    await tx.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await tx.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.actor', $2, true)", [tenantId, actor]);
     const result = await fn(tx);
     await tx.query('COMMIT');
     return result;

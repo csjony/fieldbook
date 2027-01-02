@@ -3,9 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { withTenant, type Db } from '../src/db.js';
 import * as jobs from '../src/jobs.js';
-import { drainOutbox } from '../src/outbox.js';
+import { indexChanges } from '../src/outbox.js';
 import { JobSearch } from '../src/search.js';
-import { noLifecycle } from '../src/temporal/lifecycle.js';
 import { at, freshDb, seedTenant, type Seed } from './helpers.js';
 
 const ES = process.env.TEST_ELASTICSEARCH_URL ?? 'http://localhost:9200';
@@ -37,11 +36,11 @@ describe('search through the outbox', () => {
     await withTenant(db, globex.tenant.id, (tx) =>
       jobs.createJob(tx, globex.tenant.id, { customerId: globex.customer.id, title: 'Boiler replacement', start: at('2026-12-15T09:00:00Z'), durationMinutes: 240 }),
     );
-    expect(await drainOutbox(db, search)).toBe(3);
-    expect(await drainOutbox(db, search)).toBe(0);
+    expect(await indexChanges(db, search)).toBe(3);
+    expect(await indexChanges(db, search)).toBe(0);
     await search.refresh();
 
-    const app = createApp({ db, search, lifecycle: noLifecycle });
+    const app = createApp({ db, search });
     const ask = async (token: string, text: string) => {
       const res = await app.fetch('http://test/graphql', {
         method: 'POST',
@@ -64,8 +63,17 @@ describe('search through the outbox', () => {
       const [j] = await jobs.listJobs(tx, { from: at('2026-12-15T08:00:00Z'), to: at('2026-12-15T10:00:00Z') });
       return jobs.rescheduleJob(tx, j!.id, at('2026-12-16T09:00:00Z'), 60, j!.version);
     });
-    expect(await drainOutbox(db, search)).toBe(1);
+    expect(await indexChanges(db, search)).toBe(1);
     await search.refresh();
     expect(await search.search(acme.tenant.id, 'pressure', 5)).toEqual([job.id]);
+  });
+
+  it('keeps the newer copy when an older one arrives late', async () => {
+    const [job] = await withTenant(db, acme.tenant.id, (tx) => jobs.listJobs(tx, { from: at('2026-12-15T08:00:00Z'), to: at('2026-12-15T12:00:00Z') }));
+    const now = { id: job!.id, version: job!.version + 1, doc: { ...JobSearch.toDoc(job!, undefined), title: 'Sprocket replacement' } };
+    await search.upsertMany([now]);
+    await search.upsertMany([{ id: job!.id, version: job!.version, doc: JobSearch.toDoc(job!, undefined) }]);
+    await search.refresh();
+    expect(await search.search(acme.tenant.id, 'sprocket', 5)).toEqual([job!.id]);
   });
 });

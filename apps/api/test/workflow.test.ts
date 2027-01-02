@@ -2,13 +2,15 @@ import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closedSignal, rescheduledSignal, type LifecycleInput } from '../src/temporal/workflows.js';
+import { closedSignal, scheduledSignal, type LifecycleInput } from '../src/temporal/workflows.js';
 
 const require = createRequire(import.meta.url);
 let env: TestWorkflowEnvironment;
 
 beforeAll(async () => {
-  env = await TestWorkflowEnvironment.createTimeSkipping();
+  // TEMPORAL_TEST_SERVER: a test server already on this computer, instead of downloading one.
+  const path = process.env.TEMPORAL_TEST_SERVER;
+  env = await TestWorkflowEnvironment.createTimeSkipping(path ? { server: { executable: { type: 'existing-path', path } } } : undefined);
 });
 afterAll(async () => {
   await env?.teardown();
@@ -39,6 +41,7 @@ async function input(startInHours: number): Promise<LifecycleInput> {
     jobId: `job-${Math.random().toString(36).slice(2)}`,
     start: new Date(now + startInHours * HOUR).toISOString(),
     durationMinutes: 60,
+    version: 1,
     reminderLeadMinutes: 24 * 60,
     overdueGraceMinutes: 60,
   };
@@ -76,7 +79,9 @@ describe('jobLifecycle workflow', () => {
       const handle = await env.client.workflow.start('jobLifecycle', { taskQueue, workflowId: args.jobId, args: [args] });
       await env.sleep(HOUR);
       const newStart = (await env.currentTimeMs()) + 120 * HOUR;
-      await handle.signal(rescheduledSignal, { start: new Date(newStart).toISOString(), durationMinutes: 60 });
+      await handle.signal(scheduledSignal, { start: new Date(newStart).toISOString(), durationMinutes: 60, version: 3 });
+      // A late copy of an older version changes nothing.
+      await handle.signal(scheduledSignal, { start: args.start, durationMinutes: 60, version: 2 });
       await env.sleep(60 * HOUR); // past the old reminder time
       expect(calls).toEqual([]);
       await env.sleep(40 * HOUR); // past the new one
@@ -96,6 +101,21 @@ describe('jobLifecycle workflow', () => {
       await handle.result();
       // The reminder time had passed at booking, but the visit is still ahead.
       expect(calls.map((c) => c.name)).toEqual(['reminder']);
+    });
+  });
+
+  it('follows a job that is moved after it was flagged', async () => {
+    await withWorker(async (calls, taskQueue) => {
+      const args = await input(30);
+      const handle = await env.client.workflow.start('jobLifecycle', { taskQueue, workflowId: args.jobId, args: [args] });
+      await env.sleep(40 * HOUR);
+      expect(calls.map((c) => c.name)).toEqual(['reminder', 'overdue']);
+      const newStart = (await env.currentTimeMs()) + 72 * HOUR;
+      await handle.signal(scheduledSignal, { start: new Date(newStart).toISOString(), durationMinutes: 60, version: 5 });
+      await env.sleep(80 * HOUR);
+      expect(calls.map((c) => c.name)).toEqual(['reminder', 'overdue', 'reminder', 'overdue']);
+      await handle.signal(closedSignal);
+      expect(await handle.result()).toBe('flagged_overdue');
     });
   });
 });

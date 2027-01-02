@@ -88,6 +88,7 @@ const MUTATIONS = {
   status: `mutation($id: ID!, $s: JobStatus!, $v: Int!) { result: updateJobStatus(id: $id, status: $s, version: $v) { ${JOB_FIELDS} } }`,
   assign: `mutation($id: ID!, $t: ID, $v: Int!) { result: assignJob(id: $id, technicianId: $t, version: $v) { ${JOB_FIELDS} } }`,
   move: `mutation($id: ID!, $start: DateTime!, $d: Int!, $v: Int!) { result: rescheduleJob(id: $id, start: $start, durationMinutes: $d, version: $v) { ${JOB_FIELDS} } }`,
+  moveTo: `mutation($id: ID!, $start: DateTime!, $d: Int!, $t: ID, $v: Int!) { result: rescheduleJob(id: $id, start: $start, durationMinutes: $d, technicianId: $t, version: $v) { ${JOB_FIELDS} } }`,
   details: `mutation($id: ID!, $title: String!, $notes: String!, $p: Priority!, $v: Int!) {
     result: updateJobDetails(id: $id, title: $title, notes: $notes, priority: $p, version: $v) { ${JOB_FIELDS} } }`,
 };
@@ -141,7 +142,7 @@ export const useSchedule = defineStore('schedule', {
     async loadEvents() {
       if (!this.selectedId) return;
       try {
-        const data = await gql<{ job: { events: JobEvent[] } | null }>('query($id: ID!) { job(id: $id) { events { id kind message at } } }', { id: this.selectedId });
+        const data = await gql<{ job: { events: JobEvent[] } | null }>('query($id: ID!) { job(id: $id) { events { id kind message at by } } }', { id: this.selectedId });
         this.events = data.job?.events ?? [];
       } catch {
         this.events = [];
@@ -172,15 +173,12 @@ export const useSchedule = defineStore('schedule', {
     reschedule(job: Job, start: string, durationMinutes: number) {
       return this.change(job, MUTATIONS.move, { start, d: durationMinutes }, 'Could not move the job');
     },
-    /** A drag on the board: a new start, a new technician, or both; the second change uses the job the first returned. */
+    /** A drag on the board: a new start, a new technician, or both at once. */
     async moveTo(job: Job, technicianId: string | null, start: string): Promise<string | null> {
-      if (new Date(start).getTime() !== new Date(job.scheduledStart).getTime()) {
-        const err = await this.reschedule(job, start, job.durationMinutes);
-        if (err) return err;
+      if (new Date(start).getTime() === new Date(job.scheduledStart).getTime()) {
+        return (job.technician?.id ?? null) === technicianId ? null : this.assign(job, technicianId);
       }
-      const now = this.jobs.find((j) => j.id === job.id) ?? job;
-      if ((now.technician?.id ?? null) !== technicianId) return this.assign(now, technicianId);
-      return null;
+      return this.change(job, MUTATIONS.moveTo, { start, d: job.durationMinutes, t: technicianId }, 'Could not move the job');
     },
     saveDetails(job: Job, d: { title: string; notes: string; priority: Priority }) {
       return this.change(job, MUTATIONS.details, { title: d.title, notes: d.notes, p: d.priority }, 'Could not save the job');

@@ -42,6 +42,7 @@ export interface JobEvent {
   kind: string;
   message: string;
   at: Date;
+  by: string | null;
 }
 
 export interface Technician {
@@ -63,12 +64,16 @@ const JOB_COLUMNS = `id, tenant_id AS "tenantId", customer_id AS "customerId", t
   status, scheduled_start AS "scheduledStart", scheduled_end AS "scheduledEnd", overdue, priority, version`;
 
 const uuid = z.uuid();
+// A time without a zone would be read in the server's own, and the job would quietly land hours off.
+const moment = z.union([z.date(), z.iso.datetime({ offset: true }).transform((s) => new Date(s))], {
+  error: 'needs a date, a time and a time zone, like 2026-12-10T09:00:00Z',
+});
 const NewJob = z.object({
   customerId: uuid,
   technicianId: uuid.nullish(),
   title: z.string().trim().min(1).max(200),
   notes: z.string().max(5000).default(''),
-  start: z.coerce.date(),
+  start: moment,
   durationMinutes: z.number().int().min(15).max(720),
   priority: z.enum(PRIORITIES).default('normal'),
 });
@@ -87,6 +92,7 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
 function friendly(err: unknown): never {
   const code = (err as { code?: string }).code;
   if (code === '23P01') throw new AppError('CONFLICT', 'That technician already has a job at this time');
+  if (code === '22P02') throw new AppError('NOT_FOUND', 'There is nothing with that id');
   if (code === '23514') throw new AppError('BAD_USER_INPUT', 'The job details break a rule (check times and lengths)');
   throw err;
 }
@@ -94,7 +100,7 @@ function friendly(err: unknown): never {
 async function mustExist(tx: Tx, table: 'customers' | 'technicians', id: string): Promise<void> {
   // Selected under RLS, so a row from another tenant counts as missing. A
   // foreign key alone would not catch it, because FK checks ignore RLS.
-  const { rowCount } = await tx.query(`SELECT 1 FROM ${table} WHERE id = $1`, [id]);
+  const { rowCount } = await tx.query(`SELECT 1 FROM ${table} WHERE id = $1${table === 'technicians' ? ' AND active' : ''}`, [id]);
   if (!rowCount) throw new AppError('NOT_FOUND', `${table === 'customers' ? 'Customer' : 'Technician'} not found`);
 }
 
@@ -141,6 +147,11 @@ export async function customerJobs(tx: Tx, customerId: string, limit = 20): Prom
     [customerId, Math.min(Math.max(limit, 1), 100)],
   );
   return rows;
+}
+
+export async function getTechnicians(tx: Tx, ids: readonly string[]): Promise<Map<string, Technician>> {
+  const { rows } = await tx.query<Technician>('SELECT id, name, skills, active FROM technicians WHERE id = ANY($1::uuid[])', [ids]);
+  return new Map(rows.map((r) => [r.id, r]));
 }
 
 export async function getCustomers(tx: Tx, ids: readonly string[]): Promise<Map<string, Customer>> {
@@ -232,13 +243,20 @@ export async function updateStatus(tx: Tx, id: string, status: JobStatus, versio
   return updateAt(tx, id, version, 'status = $3, overdue = CASE WHEN $3 = \'done\' THEN false ELSE overdue END', [status]);
 }
 
-export async function rescheduleJob(tx: Tx, id: string, start: Date, durationMinutes: number, version: number): Promise<Job> {
-  const r = parse(z.object({ start: z.coerce.date(), durationMinutes: z.number().int().min(15).max(720) }), { start, durationMinutes });
+/**
+ * Moves a job to another time and, if technicianId is given (null for nobody), to another
+ * technician in the same step: moved one after the other, the job could clash with the old
+ * technician's day on its way to the new one's.
+ */
+export async function rescheduleJob(tx: Tx, id: string, start: Date, durationMinutes: number, version: number, technicianId?: string | null): Promise<Job> {
+  const r = parse(z.object({ start: moment, durationMinutes: z.number().int().min(15).max(720) }), { start, durationMinutes });
   const job = await getJob(tx, id);
   if (!job) throw new AppError('NOT_FOUND', 'Job not found');
   if (job.status !== 'scheduled') throw new AppError('BAD_USER_INPUT', 'Only scheduled jobs can be moved');
   const end = new Date(r.start.getTime() + r.durationMinutes * 60_000);
-  return updateAt(tx, id, version, 'scheduled_start = $3, scheduled_end = $4, overdue = false', [r.start, end]);
+  const who = technicianId === undefined ? job.technicianId : technicianId;
+  if (who && who !== job.technicianId) await mustExist(tx, 'technicians', parse(uuid, who));
+  return updateAt(tx, id, version, 'scheduled_start = $3, scheduled_end = $4, technician_id = $5, overdue = false', [r.start, end, who]);
 }
 
 const Details = z.object({
@@ -258,7 +276,7 @@ export async function updateDetails(tx: Tx, id: string, input: unknown, version:
 
 export async function listEvents(tx: Tx, jobId: string): Promise<JobEvent[]> {
   const { rows } = await tx.query<JobEvent>(
-    'SELECT id::text, kind, message, created_at AS at FROM job_events WHERE job_id = $1 ORDER BY created_at, id',
+    'SELECT id::text, kind, message, created_at AS at, actor AS by FROM job_events WHERE job_id = $1 ORDER BY created_at, id',
     [jobId],
   );
   return rows;
@@ -270,7 +288,7 @@ export async function addNote(tx: Tx, tenantId: string, jobId: string, text: str
   if (!(await getJob(tx, jobId))) throw new AppError('NOT_FOUND', 'Job not found');
   const { rows } = await tx.query<JobEvent>(
     `INSERT INTO job_events (tenant_id, job_id, kind, message) VALUES ($1, $2, 'note', $3)
-     RETURNING id::text, kind, message, created_at AS at`,
+     RETURNING id::text, kind, message, created_at AS at, actor AS by`,
     [tenantId, jobId, message],
   );
   return rows[0]!;
@@ -288,7 +306,7 @@ export interface Availability {
  * no_double_booking constraint, so "free" here means the booking will succeed.
  */
 export async function availability(tx: Tx, start: Date, durationMinutes: number, exceptJobId: string | null): Promise<Availability[]> {
-  const r = parse(z.object({ start: z.coerce.date(), durationMinutes: z.number().int().min(15).max(720) }), { start, durationMinutes });
+  const r = parse(z.object({ start: moment, durationMinutes: z.number().int().min(15).max(720) }), { start, durationMinutes });
   const end = new Date(r.start.getTime() + r.durationMinutes * 60_000);
   const { rows } = await tx.query<{ id: string; name: string; skills: string[]; active: boolean; conflict: string | null }>(
     `SELECT t.id, t.name, t.skills, t.active,

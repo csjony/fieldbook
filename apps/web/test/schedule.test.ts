@@ -95,4 +95,19 @@ describe('schedule store', () => {
     expect(s.jobs[0]!.version).toBe(2);
     vi.unstubAllGlobals();
   });
+
+  it('sends a drag to another time and technician as one change', async () => {
+    const s = useSchedule();
+    s.jobs = [job('a', '2026-12-10T09:00:00Z', ana)];
+    s.day = '2026-12-10';
+    const sent: { query: string; variables: Record<string, unknown> }[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ data: { result: job('a', '2026-12-10T11:00:00Z', null, { version: 2 }) } }));
+    });
+    expect(await s.moveTo(s.jobs[0]!, null, '2026-12-10T11:00:00Z')).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.variables).toMatchObject({ start: '2026-12-10T11:00:00Z', t: null, v: 1 });
+    vi.unstubAllGlobals();
+  });
 });

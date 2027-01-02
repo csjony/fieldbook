@@ -26,7 +26,7 @@ const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '
 
 async function drawer(job: Job = base) {
   const w = mount(JobDrawer, {
-    props: { job, events: [{ id: '1', kind: 'created', message: 'Job booked', at: '2026-12-08T15:00:00Z' }], availability: async () => who },
+    props: { job, events: [{ id: '1', kind: 'created', message: 'Job booked', at: '2026-12-08T15:00:00Z', by: 'Dispatch desk' }], availability: async () => who },
     global: { plugins: [router] },
   });
   await new Promise((r) => setTimeout(r, 0));
@@ -48,8 +48,10 @@ describe('JobDrawer', () => {
   });
 
   it('offers the next steps and sends notes', async () => {
-    const w = await drawer();
+    const w = await drawer({ ...base, technician: { id: 't2', name: 'Ben Kowalski' } });
     expect(w.findAll('.actions button').map((b) => b.text())).toEqual(['On the way', 'Cancel job']);
+    const nobody = await drawer();
+    expect(nobody.findAll('.actions button').map((b) => b.text())).toEqual(['Cancel job']);
     await w.findAll('.actions button')[0]!.trigger('click');
     expect(w.emitted('status')).toEqual([['en_route']]);
     await w.find('.note input').setValue('Customer will be out until 10');

@@ -74,14 +74,14 @@ const pct = (m: number) => ((m - hours.value.from * 60) / ((hours.value.to - hou
 </script>
 
 <template>
-  <div ref="board" class="timeline" :class="{ dragging: drag }" role="grid" aria-label="Day board">
-    <div class="axis" role="row">
+  <div ref="board" class="timeline" :class="{ dragging: drag }" role="region" aria-label="Day board" tabindex="0">
+    <div class="axis" aria-hidden="true">
       <div class="lane-head" />
       <div class="track">
         <span v-for="h in ticks" :key="h" class="tick" :style="{ left: `${((h - hours.from) / (hours.to - hours.from)) * 100}%` }">{{ label(h) }}</span>
       </div>
     </div>
-    <div v-for="(r, li) in rows" :key="r.technician?.id ?? 'none'" class="lane" :class="{ unassigned: !r.technician, target: drag && drag.lane === li }" role="row">
+    <div v-for="(r, li) in rows" :key="r.technician?.id ?? 'none'" class="lane" :class="{ unassigned: !r.technician, target: drag && drag.lane === li }" role="group" :aria-label="r.technician?.name ?? 'Unassigned'">
       <div class="lane-head">
         <span class="avatar">{{ r.technician ? initials(r.technician.name) : '?' }}</span>
         <div>

@@ -84,7 +84,7 @@ async function dropped(id: string, technicianId: string | null, start: string) {
       <button type="button" class="primary new" @click="creating = true"><Icon n="plus" :size="16" />New job</button>
     </div>
 
-    <div class="kpis">
+    <div class="kpis" role="group" aria-label="The day in numbers" tabindex="0">
       <div class="kpi"><span>Jobs</span><b>{{ counts.total }}</b><small>{{ counts.done }} done</small></div>
       <div class="kpi"><span>Hours booked</span><b>{{ counts.hours.toFixed(1).replace('.0', '') }}</b><small>across {{ s.technicians.length }} technicians</small></div>
       <div class="kpi" :class="{ warn: counts.unassigned }"><span>Unassigned</span><b>{{ counts.unassigned }}</b><small>{{ counts.unassigned ? (phone ? 'open one to assign it' : 'drag onto a technician') : 'everyone has a job' }}</small></div>

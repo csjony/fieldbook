@@ -2,16 +2,40 @@ import { createSchema } from 'graphql-yoga';
 import { withTenant, type Db } from './db.js';
 import { AppError } from './errors.js';
 import * as jobs from './jobs.js';
-import type { Tenant } from './auth.js';
+import type { Session } from './auth.js';
 import type { JobSearch } from './search.js';
-import type { Lifecycle } from './temporal/lifecycle.js';
 
 export interface Context {
   db: Db;
-  tenant: Tenant | null;
+  session: Session | null;
   search: JobSearch | null;
-  lifecycle: Lifecycle;
+  loaders: Loaders;
 }
+
+/** Collects the ids asked for in one go and loads them with a single query. */
+function batched<V>(load: (ids: string[]) => Promise<Map<string, V>>): (id: string) => Promise<V | null> {
+  let waiting: Set<string> | null = null;
+  let answer: Promise<Map<string, V>>;
+  return async (id) => {
+    if (!waiting) {
+      const ids = (waiting = new Set());
+      answer = Promise.resolve().then(() => {
+        waiting = null;
+        return load([...ids]);
+      });
+    }
+    waiting.add(id);
+    return (await answer).get(id) ?? null;
+  };
+}
+
+/** A day's 50 jobs need two more queries for their customers and technicians, not a hundred. */
+export function createLoaders(db: Db, session: Session | null) {
+  const inTenant = <V>(load: (tx: jobs.Tx, ids: string[]) => Promise<Map<string, V>>) =>
+    batched<V>(async (ids) => (session ? withTenant(db, session.id, (tx) => load(tx, ids)) : new Map<string, V>()));
+  return { customer: inTenant(jobs.getCustomers), technician: inTenant(jobs.getTechnicians) };
+}
+export type Loaders = ReturnType<typeof createLoaders>;
 
 export const typeDefs = /* GraphQL */ `
   scalar DateTime
@@ -19,7 +43,13 @@ export const typeDefs = /* GraphQL */ `
   enum JobStatus { scheduled en_route in_progress done cancelled }
   enum Priority { normal urgent }
 
-  type Tenant { id: ID! slug: String! name: String! }
+  type Tenant {
+    id: ID!
+    slug: String!
+    name: String!
+    "The name on the token you signed in with; the history shows it next to your changes."
+    signedInAs: String!
+  }
   type Technician { id: ID! name: String! skills: [String!]! active: Boolean! }
   type Customer {
     id: ID!
@@ -34,7 +64,14 @@ export const typeDefs = /* GraphQL */ `
   }
 
   "Something that happened to a job: booked, assigned, status changes, moves, notes."
-  type JobEvent { id: ID! kind: String! message: String! at: DateTime! }
+  type JobEvent {
+    id: ID!
+    kind: String!
+    message: String!
+    at: DateTime!
+    "Who did it; empty for changes made by the system."
+    by: String
+  }
 
   "Whether a technician could take a job at a given time, and what is in the way if not."
   type Availability { technician: Technician! free: Boolean! conflict: String }
@@ -103,25 +140,29 @@ export const typeDefs = /* GraphQL */ `
     createJob(input: CreateJobInput!): Job!
     assignJob(id: ID!, technicianId: ID, version: Int!): Job!
     updateJobStatus(id: ID!, status: JobStatus!, version: Int!): Job!
-    rescheduleJob(id: ID!, start: DateTime!, durationMinutes: Int!, version: Int!): Job!
+    "Leave technicianId out to keep the technician, or pass one (or null) to change both at once."
+    rescheduleJob(id: ID!, start: DateTime!, durationMinutes: Int!, technicianId: ID, version: Int!): Job!
     updateJobDetails(id: ID!, title: String!, notes: String!, priority: Priority!, version: Int!): Job!
     addJobNote(id: ID!, text: String!): JobEvent!
   }
 `;
 
-function tenantOf(ctx: Context): Tenant {
-  if (!ctx.tenant) throw new AppError('UNAUTHENTICATED', 'Missing or invalid API token');
-  return ctx.tenant;
+function tenantOf(ctx: Context): Session {
+  if (!ctx.session) throw new AppError('UNAUTHENTICATED', 'Missing or invalid API token');
+  return ctx.session;
 }
 
-async function run<T>(ctx: Context, fn: (tx: jobs.Tx, tenant: Tenant) => Promise<T>): Promise<T> {
+async function run<T>(ctx: Context, fn: (tx: jobs.Tx, tenant: Session) => Promise<T>): Promise<T> {
   const tenant = tenantOf(ctx);
-  return withTenant(ctx.db, tenant.id, (tx) => fn(tx, tenant));
+  return withTenant(ctx.db, tenant.id, (tx) => fn(tx, tenant), tenant.actor);
 }
 
+const ZONED = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
 function toDate(v: unknown, field: string): Date {
   const d = new Date(String(v));
-  if (Number.isNaN(d.getTime())) throw new AppError('BAD_USER_INPUT', `${field} is not a valid date-time`);
+  if (!ZONED.test(String(v)) || Number.isNaN(d.getTime())) {
+    throw new AppError('BAD_USER_INPUT', `${field} needs a date, a time and a time zone, like 2026-12-10T09:00:00Z`);
+  }
   return d;
 }
 
@@ -137,14 +178,11 @@ export function buildSchema() {
       } as never,
       Job: {
         durationMinutes: (j: jobs.Job) => Math.round((j.scheduledEnd.getTime() - j.scheduledStart.getTime()) / 60_000),
-        customer: (j: jobs.Job, _: unknown, ctx: Context) =>
-          run(ctx, async (tx) => (await jobs.getCustomers(tx, [j.customerId])).get(j.customerId)),
-        technician: (j: jobs.Job, _: unknown, ctx: Context) =>
-          j.technicianId
-            ? run(ctx, async (tx) => (await tx.query('SELECT id, name, skills, active FROM technicians WHERE id = $1', [j.technicianId])).rows[0] ?? null)
-            : null,
+        customer: (j: jobs.Job, _: unknown, ctx: Context) => ctx.loaders.customer(j.customerId),
+        technician: (j: jobs.Job, _: unknown, ctx: Context) => (j.technicianId ? ctx.loaders.technician(j.technicianId) : null),
         events: (j: jobs.Job, _: unknown, ctx: Context) => run(ctx, (tx) => jobs.listEvents(tx, j.id)),
       },
+      Tenant: { signedInAs: (s: Session) => s.actor },
       Customer: {
         jobCount: (c: jobs.Customer) => c.jobCount ?? 0,
         lastVisit: (c: jobs.Customer) => c.lastVisit ?? null,
@@ -176,23 +214,15 @@ export function buildSchema() {
           run(ctx, (tx, t) => jobs.createTechnician(tx, t.id, { name: a.name, skills: a.skills ?? [] })),
         createCustomer: (_: unknown, a: { name: string; address: string }, ctx: Context) =>
           run(ctx, (tx, t) => jobs.createCustomer(tx, t.id, a)),
-        createJob: async (_: unknown, a: { input: jobs.NewJobInput }, ctx: Context) => {
-          const job = await run(ctx, (tx, t) => jobs.createJob(tx, t.id, a.input));
-          await ctx.lifecycle.started(job);
-          return job;
-        },
+        // Reminders and overdue checks follow from the outbox (src/outbox.ts), not from here: a job that
+        // is saved gets them even if Temporal is down at this moment.
+        createJob: (_: unknown, a: { input: jobs.NewJobInput }, ctx: Context) => run(ctx, (tx, t) => jobs.createJob(tx, t.id, a.input)),
         assignJob: (_: unknown, a: { id: string; technicianId?: string | null; version: number }, ctx: Context) =>
           run(ctx, (tx) => jobs.assignJob(tx, a.id, a.technicianId ?? null, a.version)),
-        updateJobStatus: async (_: unknown, a: { id: string; status: jobs.JobStatus; version: number }, ctx: Context) => {
-          const job = await run(ctx, (tx) => jobs.updateStatus(tx, a.id, a.status, a.version));
-          if (job.status === 'done' || job.status === 'cancelled') await ctx.lifecycle.closed(job);
-          return job;
-        },
-        rescheduleJob: async (_: unknown, a: { id: string; start: string; durationMinutes: number; version: number }, ctx: Context) => {
-          const job = await run(ctx, (tx) => jobs.rescheduleJob(tx, a.id, toDate(a.start, 'start'), a.durationMinutes, a.version));
-          await ctx.lifecycle.rescheduled(job);
-          return job;
-        },
+        updateJobStatus: (_: unknown, a: { id: string; status: jobs.JobStatus; version: number }, ctx: Context) =>
+          run(ctx, (tx) => jobs.updateStatus(tx, a.id, a.status, a.version)),
+        rescheduleJob: (_: unknown, a: { id: string; start: string; durationMinutes: number; technicianId?: string | null; version: number }, ctx: Context) =>
+          run(ctx, (tx) => jobs.rescheduleJob(tx, a.id, toDate(a.start, 'start'), a.durationMinutes, a.version, a.technicianId)),
         updateJobDetails: (_: unknown, a: { id: string; title: string; notes: string; priority: jobs.Priority; version: number }, ctx: Context) =>
           run(ctx, (tx) => jobs.updateDetails(tx, a.id, { title: a.title, notes: a.notes, priority: a.priority }, a.version)),
         addJobNote: (_: unknown, a: { id: string; text: string }, ctx: Context) =>

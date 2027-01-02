@@ -1,27 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import type { Db } from '../src/db.js';
-import type { Job } from '../src/jobs.js';
-import type { Lifecycle } from '../src/temporal/lifecycle.js';
+import { createToken, revokeToken } from '../src/auth.js';
 import { freshDb, seedTenant, type Seed } from './helpers.js';
 
 let db: Db;
 let drop: () => Promise<void>;
 let acme: Seed;
 let globex: Seed;
-const events: string[] = [];
-const lifecycle: Lifecycle = {
-  started: async (j: Job) => void events.push(`started:${j.title}`),
-  rescheduled: async (j: Job) => void events.push(`rescheduled:${j.title}`),
-  closed: async (j: Job) => void events.push(`closed:${j.title}:${j.status}`),
-};
 let app: ReturnType<typeof createApp>;
 
 beforeAll(async () => {
   ({ db, drop } = await freshDb());
   acme = await seedTenant(db, 'acme');
   globex = await seedTenant(db, 'globex');
-  app = createApp({ db, search: null, lifecycle });
+  app = createApp({ db, search: null });
 });
 afterAll(() => drop());
 
@@ -45,7 +38,7 @@ describe('GraphQL API', () => {
     expect((await gql('fb_not_a_real_token_at_all_123', '{ me { slug } }')).errors?.[0]?.extensions?.code).toBe('UNAUTHENTICATED');
   });
 
-  it('creates, lists and moves a job, starting and signalling its workflow', async () => {
+  it('creates, lists and moves a job', async () => {
     const created = await gql(acme.token, CREATE, {
       input: { customerId: acme.customer.id, technicianId: acme.techA.id, title: 'Boiler service', start: '2026-12-10T09:00:00Z', durationMinutes: 90 },
     });
@@ -61,7 +54,6 @@ describe('GraphQL API', () => {
       v: job.version,
     });
     expect(moved.data!.rescheduleJob).toEqual({ scheduledStart: '2026-12-10T13:00:00.000Z', version: job.version + 1 });
-    expect(events).toEqual(['started:Boiler service', 'rescheduled:Boiler service']);
   });
 
   it('reports a double booking as CONFLICT with a readable message', async () => {
@@ -82,22 +74,70 @@ describe('GraphQL API', () => {
     expect(foreign.errors?.[0]?.extensions?.code).toBe('NOT_FOUND');
   });
 
-  it('closes the workflow when a job finishes', async () => {
-    const c = await gql(acme.token, CREATE, {
-      input: { customerId: acme.customer.id, technicianId: acme.techA.id, title: 'Quick fix', start: '2026-12-13T09:00:00Z', durationMinutes: 30 },
-    });
-    const { id } = c.data!.createJob;
-    let { version } = c.data!.createJob;
-    for (const status of ['in_progress', 'done']) {
-      const r = await gql(acme.token, `mutation($id: ID!, $s: JobStatus!, $v: Int!) { updateJobStatus(id: $id, status: $s, version: $v) { status version } }`, {
-        id,
-        s: status,
-        v: version,
-      });
-      expect(r.errors).toBeUndefined();
-      version = r.data!.updateJobStatus.version;
+  it('moves a job to another time and technician in one step', async () => {
+    const mk = async (title: string, technicianId: string, start: string) =>
+      (await gql(acme.token, CREATE, { input: { customerId: acme.customer.id, technicianId, title, start, durationMinutes: 60 } })).data!.createJob;
+    const job = await mk('To Ben, later', acme.techA.id, '2026-11-16T09:00:00Z');
+    await mk('In the way at Ana', acme.techA.id, '2026-11-16T13:00:00Z');
+    const moved = await gql(
+      acme.token,
+      `mutation($id: ID!, $t: ID, $v: Int!) { rescheduleJob(id: $id, start: "2026-11-16T13:00:00Z", durationMinutes: 60, technicianId: $t, version: $v) { technician { name } version } }`,
+      { id: job.id, t: acme.techB.id, v: job.version },
+    );
+    // Moving first and assigning second would have clashed with Ana's 13:00.
+    expect(moved.data?.rescheduleJob).toEqual({ technician: { name: 'Ben Kowalski' }, version: job.version + 1 });
+  });
+
+  it('says who made each change, until their token is taken back', async () => {
+    const token = await createToken(db, 'acme', 'Robin');
+    const job = (await gql(acme.token, CREATE, { input: { customerId: acme.customer.id, title: 'Two people on it', start: '2026-11-17T09:00:00Z', durationMinutes: 60 } })).data!.createJob;
+    const note = await gql(token, `mutation($id: ID!) { addJobNote(id: $id, text: "Key is with the neighbour") { by } }`, { id: job.id });
+    expect(note.data!.addJobNote).toEqual({ by: 'Robin' });
+    const seen = await gql(acme.token, `query($id: ID!) { me { signedInAs } job(id: $id) { events { message by } } }`, { id: job.id });
+    expect(seen.data!.me.signedInAs).toBe('Office');
+    expect(seen.data!.job.events).toEqual([
+      { message: 'Job booked', by: 'Office' },
+      { message: 'Key is with the neighbour', by: 'Robin' },
+    ]);
+
+    expect(await revokeToken(db, 'acme', 'Robin')).toBe(true);
+    expect((await gql(token, '{ me { slug } }')).errors?.[0]?.extensions?.code).toBe('UNAUTHENTICATED');
+    expect(await revokeToken(db, 'acme', 'Robin')).toBe(false);
+  });
+
+  it('refuses times without a zone, ids that are none, and technicians who left', async () => {
+    const input = { customerId: acme.customer.id, title: 'Visit', start: '2026-12-18T09:00:00Z', durationMinutes: 60 };
+    for (const start of ['2026-12-18T09:00', '2026-12-18', 'Dec 18, 9am', '2026-13-40T09:00:00Z']) {
+      expect((await gql(acme.token, CREATE, { input: { ...input, start } })).errors?.[0], start).toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     }
-    expect(events.at(-1)).toBe('closed:Quick fix:done');
+    expect((await gql(acme.token, '{ customer(id: "42") { name } }')).errors?.[0]?.message).not.toBe('Unexpected error.');
+
+    const gone = (await gql(acme.token, 'mutation { createTechnician(name: "Left in May") { id } }')).data!.createTechnician.id;
+    await db.query('UPDATE technicians SET active = false WHERE id = $1', [gone]);
+    expect((await gql(acme.token, CREATE, { input: { ...input, technicianId: gone } })).errors?.[0]?.extensions?.code).toBe('NOT_FOUND');
+  });
+
+  it('loads a day with a handful of queries, however many jobs it has', async () => {
+    for (let i = 0; i < 12; i++) {
+      await gql(acme.token, CREATE, { input: { customerId: acme.customer.id, technicianId: acme.techA.id, title: `Visit ${i}`, start: new Date(Date.UTC(2026, 10, 20, 6 + i)).toISOString(), durationMinutes: 60 } });
+    }
+    let connections = 0;
+    const counting = new Proxy(db, { get: (t, k) => (k === 'connect' ? () => (connections++, t.connect()) : typeof t[k as keyof Db] === 'function' ? (t[k as keyof Db] as () => void).bind(t) : t[k as keyof Db]) });
+    const one = createApp({ db: counting, search: null });
+    const res = await one.fetch('http://test/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${acme.token}` },
+      body: JSON.stringify({ query: '{ jobs(from: "2026-11-20T00:00:00Z", to: "2026-11-21T00:00:00Z") { customer { name } technician { name } } }' }),
+    });
+    expect(((await res.json()) as { data: { jobs: unknown[] } }).data.jobs).toHaveLength(12);
+    expect(connections).toBe(3);
+  });
+
+  it('refuses queries that go round in circles', async () => {
+    const r = await gql(acme.token, '{ customers { jobs { customer { jobs { customer { name } } } } } }');
+    expect(r.errors?.[0]?.message).toContain('nested more than');
+    const viaFragment = await gql(acme.token, 'query { customers { ...c } } fragment c on Customer { jobs { customer { jobs { customer { name } } } } }');
+    expect(viaFragment.errors?.[0]?.message).toContain('nested more than');
   });
 
   it('hides internal errors', async () => {

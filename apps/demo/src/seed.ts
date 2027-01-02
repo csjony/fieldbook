@@ -5,6 +5,7 @@ import { hashToken } from '../../api/src/auth.js';
 import { withTenant, type Db } from './db.js';
 
 export const DEMO_TOKEN = 'fb_demo_northwind_dispatcher_2026';
+const DISPATCHER = 'Dispatch desk';
 
 const TECHS = [
   ['Ana Ortiz', ['boilers', 'gas']],
@@ -89,7 +90,7 @@ const weekday = (offset: number) => ![0, 6].includes(at(offset, 12).getDay());
 async function company(db: Db, slug: string, name: string, token: string | null): Promise<string> {
   const { rows } = await db.query<{ id: string }>('INSERT INTO tenants (slug, name) VALUES ($1, $2) RETURNING id', [slug, name]);
   const id = rows[0]!.id;
-  if (token) await db.query('INSERT INTO api_tokens (token_hash, tenant_id, label) VALUES ($1, $2, $3)', [hashToken(token), id, 'demo']);
+  if (token) await db.query('INSERT INTO api_tokens (token_hash, tenant_id, label) VALUES ($1, $2, $3)', [hashToken(token), id, DISPATCHER]);
   return id;
 }
 
@@ -145,6 +146,7 @@ export async function seed(db: Db): Promise<void> {
       const start = at(day, hour);
       // Booked as "scheduled", then moved through each step, so the history
       // trigger writes what a real day would have written.
+      await tx.query("SELECT set_config('app.actor', $1, true)", [DISPATCHER]);
       const { rows } = await tx.query<{ id: string; version: number }>(
         `INSERT INTO jobs (tenant_id, customer_id, technician_id, title, notes, scheduled_start, scheduled_end, priority)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, version`,
@@ -152,10 +154,13 @@ export async function seed(db: Db): Promise<void> {
       );
       const id = rows[0]!.id;
       const steps = { en_route: ['en_route'], in_progress: ['en_route', 'in_progress'], done: ['en_route', 'in_progress', 'done'], cancelled: ['cancelled'] }[status] ?? [];
+      // Technicians report their own progress; the office cancels; the overdue check has no name.
+      if (status !== 'cancelled' && t >= 0) await tx.query("SELECT set_config('app.actor', $1, true)", [TECHS[t]![0]]);
       for (const s of steps) await tx.query('UPDATE jobs SET status = $2 WHERE id = $1', [id, s]);
       if (status === 'done' && i % 3 === 0) {
         await tx.query("INSERT INTO job_events (tenant_id, job_id, kind, message) VALUES ($1, $2, 'note', $3)", [tenant, id, NOTES[i % NOTES.length]]);
       }
+      await tx.query("SELECT set_config('app.actor', '', true)");
       if (overdue) await tx.query('UPDATE jobs SET overdue = true WHERE id = $1', [id]);
       i++;
     }

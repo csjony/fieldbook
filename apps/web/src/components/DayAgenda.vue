@@ -44,15 +44,15 @@ const emit = defineEmits<{ select: [string] }>();
 .none { margin: 0; color: var(--muted); font-size: 13.5px; }
 .card { width: 100%; display: grid; grid-template-columns: 54px 1fr auto; gap: 10px; align-items: center; text-align: left; padding: 10px 12px; margin-bottom: 8px;
   border-radius: 12px; border: 1px solid var(--line); border-left: 4px solid var(--brand); background: var(--panel); }
-.card.en_route { border-left-color: #7a5af8; } .card.in_progress { border-left-color: #f79009; } .card.done { border-left-color: #12805c; opacity: .8; }
-.card.cancelled { border-left-color: #98a2b3; opacity: .6; } .card.overdue { border-left-color: #d92d20; background: #fff8f7; }
+.card.en_route { border-left-color: #7a5af8; } .card.in_progress { border-left-color: #f79009; } .card.done { border-left-color: #12805c; background: #fafcfb; }
+.card.cancelled { border-left-color: #98a2b3; background: #f7f8fa; } .card.cancelled .body b { text-decoration: line-through; color: var(--muted); } .card.overdue { border-left-color: #d92d20; background: #fff8f7; }
 .card.selected { outline: 2px solid var(--text); outline-offset: 1px; }
 .time { display: grid; font-variant-numeric: tabular-nums; } .time b { font-size: 14px; } .time small { color: var(--muted); font-size: 12px; }
 .body { display: grid; min-width: 0; gap: 2px; }
 .body b { font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .body small { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d92d20; }
-.chip { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); white-space: nowrap; }
+.chip { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-dark); white-space: nowrap; }
 .chip.en_route { background: #f4f3ff; color: #5925dc; } .chip.in_progress { background: #fffaeb; color: #b54708; } .chip.done { background: #ecfdf3; color: #067647; }
 .chip.cancelled { background: #f2f4f7; color: #475467; } .overdue .chip { background: #fef3f2; color: #b42318; }
 </style>

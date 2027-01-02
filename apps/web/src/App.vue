@@ -7,12 +7,15 @@ import Icon from './components/AppIcon.vue';
 const router = useRouter();
 const route = useRoute();
 const company = ref('');
+const person = ref('');
 const demo = import.meta.env.VITE_DEMO === '1';
 
 async function loadCompany() {
   if (!token.get()) return;
   try {
-    company.value = (await gql<{ me: { name: string } }>('{ me { name } }')).me.name;
+    const { me } = await gql<{ me: { name: string; signedInAs: string } }>('{ me { name signedInAs } }');
+    company.value = me.name;
+    person.value = me.signedInAs;
   } catch {
     company.value = '';
   }
@@ -29,7 +32,7 @@ function signOut() {
 </script>
 
 <template>
-  <div v-if="demo" class="demo-banner">
+  <div v-if="demo" class="demo-banner" role="region" aria-label="About this demo">
     Fieldbook plans a field team's day: who goes where, when, and what's running late. A made-up heating company,
     with the real API and PostgreSQL running in your browser. <a href="https://github.com/csjony/fieldbook">Source on GitHub</a>
   </div>
@@ -42,7 +45,7 @@ function signOut() {
       <RouterLink to="/search"><Icon n="search" :size="16" /><span>Search</span></RouterLink>
     </div>
     <span class="spacer" />
-    <span v-if="company" class="company">{{ company }}</span>
+    <span v-if="company" class="company">{{ company }}<small>{{ person }}</small></span>
     <button type="button" class="ghost icon-btn" aria-label="Sign out" title="Sign out" @click="signOut"><Icon n="log-out" :size="17" /></button>
   </nav>
   <main><RouterView /></main>
@@ -78,6 +81,7 @@ input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible
 .spacer { flex: 1; }
 .company { color: #cbd5e1; font-size: 14px; display: flex; align-items: center; gap: 8px; }
 .company::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 3px rgb(52 211 153 / .2); }
+.company small { color: #93a1b8; font-size: 13px; }
 .icon-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; color: #cbd5e1; border-color: transparent; }
 .icon-btn:hover { background: rgb(255 255 255 / .08); color: #fff; border-color: transparent; }
 main { padding: 22px 24px; max-width: 1480px; margin: 0 auto; }

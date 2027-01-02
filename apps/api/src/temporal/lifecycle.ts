@@ -1,17 +1,18 @@
-import { Client, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError } from '@temporalio/client';
+import { Client, WorkflowNotFoundError } from '@temporalio/client';
 import type { Job } from '../jobs.js';
-import { closedSignal, rescheduledSignal, type LifecycleInput } from './workflows.js';
+import { closedSignal, scheduledSignal, type LifecycleInput, type Plan } from './workflows.js';
 
-/** What the GraphQL layer needs; a no-op version is used when Temporal is off. */
+/** Brings whatever follows a job (reminder, overdue check) in line with the job as it is now. */
 export interface Lifecycle {
-  started(job: Job): Promise<void>;
-  rescheduled(job: Job): Promise<void>;
-  closed(job: Job): Promise<void>;
+  sync(job: Job): Promise<void>;
 }
 
 const workflowId = (job: Job) => `job-${job.id}`;
-const minutes = (job: Job) => Math.round((job.scheduledEnd.getTime() - job.scheduledStart.getTime()) / 60_000);
 
+/**
+ * One workflow per job. sync() can run any number of times for the same job, in any order: it starts
+ * the workflow if there is none, and the workflow ignores a plan older than the one it has.
+ */
 export class TemporalLifecycle implements Lifecycle {
   constructor(
     private readonly client: Client,
@@ -19,43 +20,28 @@ export class TemporalLifecycle implements Lifecycle {
     private readonly opts: { reminderLeadMinutes: number; overdueGraceMinutes: number },
   ) {}
 
-  async started(job: Job): Promise<void> {
-    const input: LifecycleInput = {
-      tenantId: job.tenantId,
-      jobId: job.id,
+  async sync(job: Job): Promise<void> {
+    if (job.status === 'done' || job.status === 'cancelled') {
+      try {
+        await this.client.workflow.getHandle(workflowId(job)).signal(closedSignal);
+      } catch (err) {
+        // Already ended, or never started: nothing left to follow.
+        if (!(err instanceof WorkflowNotFoundError)) throw err;
+      }
+      return;
+    }
+    const plan: Plan = {
       start: job.scheduledStart.toISOString(),
-      durationMinutes: minutes(job),
-      ...this.opts,
+      durationMinutes: Math.round((job.scheduledEnd.getTime() - job.scheduledStart.getTime()) / 60_000),
+      version: job.version,
     };
-    try {
-      await this.client.workflow.start('jobLifecycle', { taskQueue: this.taskQueue, workflowId: workflowId(job), args: [input] });
-    } catch (err) {
-      if (!(err instanceof WorkflowExecutionAlreadyStartedError)) throw err;
-    }
-  }
-
-  async rescheduled(job: Job): Promise<void> {
-    await this.signal(job, () =>
-      this.client.workflow.getHandle(workflowId(job)).signal(rescheduledSignal, { start: job.scheduledStart.toISOString(), durationMinutes: minutes(job) }),
-    );
-  }
-
-  async closed(job: Job): Promise<void> {
-    await this.signal(job, () => this.client.workflow.getHandle(workflowId(job)).signal(closedSignal));
-  }
-
-  private async signal(job: Job, send: () => Promise<void>): Promise<void> {
-    try {
-      await send();
-    } catch (err) {
-      // A finished workflow needs no signal.
-      if (!(err instanceof WorkflowNotFoundError)) throw err;
-    }
+    const input: LifecycleInput = { tenantId: job.tenantId, jobId: job.id, ...plan, ...this.opts };
+    await this.client.workflow.signalWithStart('jobLifecycle', {
+      taskQueue: this.taskQueue,
+      workflowId: workflowId(job),
+      args: [input],
+      signal: scheduledSignal,
+      signalArgs: [plan],
+    });
   }
 }
-
-export const noLifecycle: Lifecycle = {
-  async started() {},
-  async rescheduled() {},
-  async closed() {},
-};

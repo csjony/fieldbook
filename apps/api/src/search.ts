@@ -58,16 +58,16 @@ export class JobSearch {
     };
   }
 
-  async upsertMany(docs: { id: string; doc: JobDoc }[]): Promise<void> {
+  async upsertMany(docs: { id: string; version: number; doc: JobDoc }[]): Promise<void> {
     if (docs.length === 0) return;
     const res = await this.es.bulk({
       refresh: false,
-      operations: docs.flatMap(({ id, doc }) => [{ index: { _index: this.index, _id: id } }, doc]),
+      // The job's own version travels along: with two workers, the one that read the job earlier can
+      // write later, and Elasticsearch then keeps the newer copy instead of going back.
+      operations: docs.flatMap(({ id, version, doc }) => [{ index: { _index: this.index, _id: id, version, version_type: 'external_gte' as const } }, doc]),
     });
-    if (res.errors) {
-      const first = res.items.find((i) => i.index?.error)?.index?.error;
-      throw new Error(`bulk index failed: ${first?.reason ?? 'unknown'}`);
-    }
+    const failed = res.items.find((i) => i.index?.error && i.index.status !== 409);
+    if (failed) throw new Error(`bulk index failed: ${failed.index?.error?.reason ?? 'unknown'}`);
   }
 
   /**

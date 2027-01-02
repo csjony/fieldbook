@@ -60,9 +60,10 @@ describe('Fieldbook in the browser', () => {
   });
 
   it('has two weeks of history: job events, customer visits and a weekly report', async () => {
-    const r = await gql(`query($from: DateTime!, $to: DateTime!) { jobs(from: $from, to: $to) { title status events { message at } } }`, day());
+    const r = await gql(`query($from: DateTime!, $to: DateTime!) { jobs(from: $from, to: $to) { title status events { message at by } } }`, day());
     const done = r.data!.jobs.find((j: { title: string }) => j.title === 'Annual boiler service');
     expect(done.events.map((e: { message: string }) => e.message)).toEqual(['Job booked', 'Assigned to Ana Ortiz', 'Technician on the way', 'Work started', 'Job finished', 'Customer happy, booked next year\u2019s service']);
+    expect(done.events.map((e: { by: string | null }) => e.by).slice(0, 5)).toEqual(['Dispatch desk', 'Dispatch desk', 'Ana Ortiz', 'Ana Ortiz', 'Ana Ortiz']);
     const times = done.events.map((e: { at: string }) => Date.parse(e.at));
     expect([...times].sort((a, b) => a - b)).toEqual(times);
 

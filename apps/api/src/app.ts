@@ -1,16 +1,23 @@
 import { GraphQLError } from 'graphql';
-import { createYoga, maskError } from 'graphql-yoga';
-import { tenantFromHeader } from './auth.js';
+import { createYoga, maskError, type Plugin } from 'graphql-yoga';
+import { sessionFromHeader } from './auth.js';
 import type { Db } from './db.js';
 import { publicError } from './errors.js';
-import { buildSchema, type Context } from './schema.js';
+import { maxDepth } from './depth.js';
+import { buildSchema, createLoaders, type Context } from './schema.js';
 import type { JobSearch } from './search.js';
-import type { Lifecycle } from './temporal/lifecycle.js';
 
-export function createApp(deps: { db: Db; search: JobSearch | null; lifecycle: Lifecycle }) {
+const limitDepth: Plugin = { onValidate: ({ addValidationRule }) => addValidationRule(maxDepth(5)) };
+
+export function createApp(deps: { db: Db; search: JobSearch | null; dev?: boolean }) {
   return createYoga<object, Context>({
     schema: buildSchema(),
     graphqlEndpoint: '/graphql',
+    // The web app is served from the same address, so no other site needs to call this one.
+    cors: false,
+    graphiql: deps.dev ?? false,
+    landingPage: false,
+    plugins: [limitDepth],
     maskedErrors: {
       maskError(error, message, isDev) {
         const app = publicError(error);
@@ -26,11 +33,9 @@ export function createApp(deps: { db: Db; search: JobSearch | null; lifecycle: L
         });
       },
     },
-    context: async ({ request }) => ({
-      db: deps.db,
-      search: deps.search,
-      lifecycle: deps.lifecycle,
-      tenant: await tenantFromHeader(deps.db, request.headers.get('authorization')),
-    }),
+    context: async ({ request }) => {
+      const session = await sessionFromHeader(deps.db, request.headers.get('authorization'));
+      return { db: deps.db, search: deps.search, session, loaders: createLoaders(deps.db, session) };
+    },
   });
 }

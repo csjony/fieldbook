@@ -4,3 +4,7 @@ onlyBuiltDependencies:
   - "@temporalio/core-bridge"
   - esbuild
   - "@swc/core"
+# Newer copies of packages that linting and the component tests pull in, for their security fixes.
+overrides:
+  minimatch@>=10: ^11.0.25
+  glob@>=10: ^15.0.14

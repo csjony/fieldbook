@@ -49,7 +49,7 @@ const openJob = (j: Job) => router.push({ path: '/', query: { day: localDay(new 
 
 <template>
   <section class="customers">
-    <aside class="list">
+    <section class="list">
       <h1>Customers <small>{{ customers.length }}</small></h1>
       <input v-model="filter" type="search" placeholder="Filter by name or address" aria-label="Filter customers" />
       <p v-if="error" class="error">{{ error }}</p>
@@ -58,7 +58,7 @@ const openJob = (j: Job) => router.push({ path: '/', query: { day: localDay(new 
         <small>{{ c.address }}</small>
         <small class="meta">{{ c.jobCount }} jobs<template v-if="c.lastVisit"> · last visit {{ date(c.lastVisit) }}</template></small>
       </RouterLink>
-    </aside>
+    </section>
 
     <article v-if="detail" class="detail" :data-testid="`customer-${detail.id}`">
       <header>

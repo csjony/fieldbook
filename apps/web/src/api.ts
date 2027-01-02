@@ -20,6 +20,8 @@ export interface JobEvent {
   kind: string;
   message: string;
   at: string;
+  /** Who did it; null when the system did. */
+  by: string | null;
 }
 
 /** Open and past its planned end: what the board marks overdue. The server's own flag (set an hour after

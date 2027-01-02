@@ -48,13 +48,13 @@ export function createBrowserDb(pg: PGlite): Db {
   };
 }
 
-/** Same as the server: a transaction as fieldbook_app with app.tenant_id set. */
-export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+/** Same as the server: a transaction as fieldbook_app with app.tenant_id and app.actor set. */
+export async function withTenant<T>(db: Db, tenantId: string, fn: (tx: Tx) => Promise<T>, actor = ''): Promise<T> {
   const tx = await db.connect();
   try {
     await tx.query('BEGIN');
     await tx.query('SET LOCAL ROLE fieldbook_app');
-    await tx.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await tx.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.actor', $2, true)", [tenantId, actor]);
     const result = await fn(tx);
     await tx.query('COMMIT');
     return result;

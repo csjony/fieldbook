@@ -18,7 +18,8 @@ const emit = defineEmits<{
 }>();
 
 const open = computed(() => props.job.status !== 'done' && props.job.status !== 'cancelled');
-const actions = computed(() => NEXT_STATUS[props.job.status] ?? []);
+// Nobody can be on the way to a job that nobody has.
+const actions = computed(() => (NEXT_STATUS[props.job.status] ?? []).filter((a) => a.to !== 'en_route' || props.job.technician));
 const when = computed(() => new Date(props.job.scheduledStart).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }));
 
 // Who could take it: loaded when the job changes, so the dispatcher sees free and busy at a glance.
@@ -63,7 +64,7 @@ const stamp = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric'
 </script>
 
 <template>
-  <aside class="drawer" role="dialog" aria-label="Job details" :data-testid="`drawer-${job.id}`">
+  <div class="drawer" role="dialog" aria-label="Job details" :data-testid="`drawer-${job.id}`">
     <header>
       <div>
         <div class="chips">
@@ -139,11 +140,11 @@ const stamp = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric'
       <ol class="history">
         <li v-for="e in [...events].reverse()" :key="e.id" :class="e.kind">
           <span class="ev-dot" />
-          <div><p>{{ e.message }}</p><small>{{ stamp(e.at) }}</small></div>
+          <div><p>{{ e.message }}</p><small>{{ stamp(e.at) }}<template v-if="e.by"> · {{ e.by }}</template></small></div>
         </li>
       </ol>
     </section>
-  </aside>
+  </div>
 </template>
 
 <style scoped>
